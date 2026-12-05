@@ -22,6 +22,7 @@ import {
   preloadAllAppData,
   subscribeQueryCachePersistence,
 } from '@/lib/query-cache';
+import { preloadPrintAssets } from '@/lib/invoice-print';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -121,6 +122,7 @@ export default function App() {
   }, [userId]);
 
   useEffect(() => {
+    void preloadPrintAssets();
     return subscribeQueryCachePersistence(queryClient, () => useAuthStore.getState().user?.id);
   }, []);
 

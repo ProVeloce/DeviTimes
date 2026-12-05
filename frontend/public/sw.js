@@ -1,4 +1,16 @@
-const CACHE_NAME = 'devi-times-shell-v4';
+const CACHE_NAME = 'devi-times-shell-v5';
+
+const CORE_PUBLIC_ASSETS = [
+  '/',
+  '/index.html',
+  '/logo.png',
+  '/logo.svg',
+  '/favicon.ico',
+  '/favicon.svg',
+  '/pwa-192.png',
+  '/pwa-512.png',
+  '/manifest.webmanifest',
+];
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -9,13 +21,25 @@ self.addEventListener('install', (event) => {
       if (!response.ok) throw new Error('Could not cache the app shell.');
       await cache.put('/', response.clone());
       await cache.put('/index.html', response.clone());
+
       const html = await response.text();
-      const assets = [...html.matchAll(/(?:src|href)="([^"]+\.(?:js|css|ico|png|svg|webmanifest))"/g)].map(
-        (match) => match[1]
-      );
-      await Promise.allSettled(
-        [...new Set(assets)].map((asset) => cache.add(asset))
-      );
+      const htmlAssets = [
+        ...html.matchAll(/(?:src|href)="([^"]+\.(?:js|css|ico|png|svg|avif|webp|webmanifest))"/g),
+      ].map((match) => match[1]);
+
+      let manifestAssets = [];
+      try {
+        const manifestRes = await fetch('/precache-manifest.json');
+        if (manifestRes.ok) {
+          const list = await manifestRes.json();
+          if (Array.isArray(list)) manifestAssets = list;
+        }
+      } catch {
+        // Fallback to HTML + core public assets
+      }
+
+      const allAssets = [...new Set([...CORE_PUBLIC_ASSETS, ...htmlAssets, ...manifestAssets])];
+      await Promise.allSettled(allAssets.map((asset) => cache.add(asset)));
     })()
   );
 });
@@ -66,7 +90,6 @@ self.addEventListener('fetch', (event) => {
         .catch(() => null);
 
       if (cached) {
-        // Serve immediately from cache and refresh in background
         event.waitUntil(networkPromise);
         return cached;
       }
@@ -75,7 +98,9 @@ self.addEventListener('fetch', (event) => {
       if (networkResponse) return networkResponse;
 
       if (request.mode === 'navigate') {
-        const appShell = await cache.match('/', { ignoreSearch: true });
+        const appShell =
+          (await cache.match('/', { ignoreSearch: true })) ??
+          (await cache.match('/index.html', { ignoreSearch: true }));
         if (appShell) return appShell;
       }
 

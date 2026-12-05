@@ -1,6 +1,11 @@
 import type { Invoice, ShopSettings } from '@/types';
 import { formatCurrency, formatDateTime } from './utils';
-import { resolveReceiptLogoSrc } from './brand-logo';
+import {
+  getCachedAssetDataUri,
+  resolveReceiptLogoSrc,
+  setCachedAssetDataUri,
+} from './brand-logo';
+import { readCachedResponse, writeCachedResponse } from './offline-sync';
 import invoiceTemplate from '../../../invoice.html?raw';
 import headerImageUrl from '../../../assets/billing-image-header.avif';
 import logoImageUrl from '../../../assets/dtc-logo.png';
@@ -21,6 +26,56 @@ function escapeHtml(value: unknown): string {
 
 function num(v: unknown): number {
   return typeof v === 'number' ? v : parseFloat(String(v)) || 0;
+}
+
+async function fetchAsDataUri(url: string): Promise<string | null> {
+  if (url.startsWith('data:')) return url;
+  try {
+    const response = await fetch(url);
+    if (!response.ok) return null;
+    const blob = await response.blob();
+    return await new Promise<string | null>((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () =>
+        resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function ensureAssetDataUri(cacheKey: string, url: string): Promise<void> {
+  if (!url || getCachedAssetDataUri(url)) return;
+  const cached = await readCachedResponse<string>(cacheKey).catch(() => null);
+  if (cached) {
+    setCachedAssetDataUri(url, cached);
+    return;
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  const dataUri = await fetchAsDataUri(url);
+  if (dataUri) {
+    setCachedAssetDataUri(url, dataUri);
+    await writeCachedResponse(cacheKey, dataUri).catch(() => undefined);
+  }
+}
+
+export async function preloadPrintAssets(customLogoUrl?: string): Promise<void> {
+  const tasks: Array<Promise<void>> = [
+    ensureAssetDataUri('/asset-data:header', headerImageUrl),
+    ensureAssetDataUri('/asset-data:logo', logoImageUrl),
+    ensureAssetDataUri('/asset-data:stamp', stampImageUrl),
+  ];
+  const trimmed = customLogoUrl?.trim();
+  if (trimmed) {
+    tasks.push(ensureAssetDataUri(`/asset-data:custom:${trimmed}`, trimmed));
+  }
+  await Promise.allSettled(tasks);
+}
+
+function resolvePrintAssetUrl(assetUrl: string, appBaseUrl: string): string {
+  return getCachedAssetDataUri(assetUrl) ?? new URL(assetUrl, appBaseUrl).href;
 }
 
 export function buildLegacyInvoiceHtml(invoice: Invoice, settings: ShopSettings): string {
@@ -273,7 +328,7 @@ export function buildInvoiceHtml(invoice: Invoice, settings: ShopSettings): stri
   const appBaseUrl = new URL('.', window.location.href);
   const template = invoiceTemplate.replace(
     "url('assets/billing-image-header.avif')",
-    `url("${new URL(headerImageUrl, appBaseUrl).href}")`
+    `url("${resolvePrintAssetUrl(headerImageUrl, appBaseUrl.href)}")`
   );
   const document = new DOMParser().parseFromString(template, 'text/html');
   const base = document.createElement('base');
@@ -300,13 +355,13 @@ export function buildInvoiceHtml(invoice: Invoice, settings: ShopSettings): stri
     if (settings.showLogoOnInvoice === false) {
       logo.hidden = true;
     } else if (settings.logoUrl?.trim()) {
-      logo.src = new URL(settings.logoUrl, appBaseUrl).href;
+      logo.src = resolvePrintAssetUrl(settings.logoUrl.trim(), appBaseUrl.href);
     } else {
-      logo.src = new URL(logoImageUrl, appBaseUrl).href;
+      logo.src = resolvePrintAssetUrl(logoImageUrl, appBaseUrl.href);
     }
   }
   const stamp = requiredField<HTMLImageElement>(document, 'stamp');
-  stamp.src = new URL(stampImageUrl, appBaseUrl).href;
+  stamp.src = resolvePrintAssetUrl(stampImageUrl, appBaseUrl.href);
 
   setField(document, 'invoice-number', invoice.invoiceNumber);
   setField(document, 'invoice-date', formatDateTime(invoice.createdAt));

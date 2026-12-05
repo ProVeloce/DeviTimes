@@ -1,5 +1,6 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import { api, runWithNetworkRefresh } from '@/lib/api';
+import { preloadPrintAssets } from '@/lib/invoice-print';
 import { getMe } from '@/services/auth.service';
 import { listCategories } from '@/services/categories.service';
 import { listCustomerDirectory, searchCustomers } from '@/services/customers.service';
@@ -113,7 +114,12 @@ export function preloadAllAppData(
   const tasks: Array<Promise<unknown>> = [
     queryClient.fetchQuery({
       queryKey: ['settings'],
-      queryFn: () => runWithNetworkRefresh(() => api('/settings')),
+      queryFn: () =>
+        runWithNetworkRefresh(async () => {
+          const s = await api<{ logoUrl?: string }>('/settings');
+          void preloadPrintAssets(s?.logoUrl);
+          return s;
+        }),
       staleTime: 0,
     }),
     queryClient.fetchQuery({
@@ -178,7 +184,7 @@ export function preloadAllAppData(
     );
   }
 
-  preloadInFlight = Promise.allSettled(tasks)
+  preloadInFlight = Promise.allSettled([...tasks, preloadPrintAssets()])
     .then(() => undefined)
     .finally(() => {
       preloadInFlight = null;

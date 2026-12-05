@@ -1,7 +1,35 @@
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import fs from 'node:fs';
 import path from 'path';
+
+function precacheManifestPlugin(outDir: string): Plugin {
+  return {
+    name: 'devi-precache-manifest',
+    closeBundle() {
+      const resolvedOut = path.resolve(__dirname, outDir);
+      if (!fs.existsSync(resolvedOut)) return;
+      const assets: string[] = ['/', '/index.html'];
+      const walk = (dir: string, prefix: string) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          const urlPath = `${prefix}/${entry.name}`;
+          if (entry.isDirectory()) {
+            walk(full, urlPath);
+          } else if (/\.(js|css|png|svg|avif|jpg|jpeg|webp|ico|woff2?|webmanifest)$/i.test(entry.name)) {
+            assets.push(urlPath);
+          }
+        }
+      };
+      walk(resolvedOut, '');
+      fs.writeFileSync(
+        path.join(resolvedOut, 'precache-manifest.json'),
+        JSON.stringify([...new Set(assets)], null, 2)
+      );
+    },
+  };
+}
 
 /**
  * Web deploy: base '/'
@@ -13,7 +41,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     base: isElectronBuild ? './' : '/',
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), ...(!isElectronBuild ? [precacheManifestPlugin('dist')] : [])],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, './src'),
