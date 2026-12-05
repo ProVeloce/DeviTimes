@@ -1,12 +1,21 @@
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+
+const BUNDLED_CA_CERTIFICATE_PATH = fileURLToPath(
+  new URL('../../certs/prod-ca-2021.crt', import.meta.url)
+);
 
 export function resolveCaCertificatePath(
   caCertificatePath: string,
   platform: NodeJS.Platform = process.platform
 ): string {
   const certificatePath = caCertificatePath.trim();
-  if (platform !== 'win32' && /^[a-z]:[\\/]/i.test(certificatePath)) {
-    return fileURLToPath(new URL('../../certs/prod-ca-2021.crt', import.meta.url));
+  if (
+    platform !== 'win32' &&
+    (/^[a-z]:[\\/]/i.test(certificatePath) || !existsSync(certificatePath)) &&
+    existsSync(BUNDLED_CA_CERTIFICATE_PATH)
+  ) {
+    return BUNDLED_CA_CERTIFICATE_PATH;
   }
   return certificatePath;
 }
@@ -34,6 +43,11 @@ export function getDatabaseConnectionString(
   const configuredCaPath = caCertificatePath?.trim() || url.searchParams.get('sslrootcert')?.trim();
   if (configuredCaPath) {
     url.searchParams.set('sslrootcert', resolveCaCertificatePath(configuredCaPath));
+  } else if (
+    (url.hostname.endsWith('.supabase.co') || url.hostname.endsWith('.supabase.com')) &&
+    existsSync(BUNDLED_CA_CERTIFICATE_PATH)
+  ) {
+    url.searchParams.set('sslrootcert', BUNDLED_CA_CERTIFICATE_PATH);
   }
 
   return url.toString();

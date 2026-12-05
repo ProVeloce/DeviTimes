@@ -42,3 +42,25 @@ test('resolves a Windows CA path to the bundled Supabase certificate on Linux', 
   assert.equal(new URL(connectionString).searchParams.get('sslmode'), 'verify-full');
   assert.equal(new URL(connectionString).searchParams.get('sslrootcert'), certificatePath);
 });
+
+test('falls back to the bundled Supabase CA certificate when unset for Supabase hosts', () => {
+  const connectionString = getDatabaseConnectionString(
+    'postgresql://postgres:password@aws-0-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require',
+    ''
+  );
+  const url = new URL(connectionString);
+  const sslRootCert = url.searchParams.get('sslrootcert');
+
+  assert.equal(url.searchParams.get('sslmode'), 'verify-full');
+  assert.ok(sslRootCert);
+  assert.equal(existsSync(sslRootCert), true);
+});
+
+test('falls back to the bundled Supabase CA certificate on Linux for missing paths', () => {
+  const certificatePath = resolveCaCertificatePath(
+    '/nonexistent/path/prod-ca-2021.crt',
+    'linux'
+  );
+
+  assert.equal(existsSync(certificatePath), true);
+});

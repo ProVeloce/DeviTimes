@@ -41,3 +41,12 @@ test('Google login config does not require the database or JWT secret', async ()
     data: { configured: false, clientId: null },
   });
 });
+
+test('same-origin production requests receive matching CORS origin header', async () => {
+  const response = await app.request('https://devitimes.vercel.app/api/health', {
+    headers: { Origin: 'https://devitimes.vercel.app' },
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('access-control-allow-origin'), 'https://devitimes.vercel.app');
+});

@@ -26,18 +26,36 @@ app.use('*', logger());
 app.use('*', secureHeaders());
 
 app.use('*', async (c, next) => {
-  const origins = (c.env.CORS_ORIGIN ?? 'http://localhost:5173,app://-').split(',');
+  const origins = (c.env?.CORS_ORIGIN ?? 'http://localhost:5173,app://-').split(',');
+  let requestHost: string | null = null;
+  try {
+    requestHost = new URL(c.req.url).host;
+  } catch {
+    requestHost = null;
+  }
   return cors({
     origin: (origin) => {
       if (!origin) return origins[0] ?? '*';
       if (origins.includes(origin) || origins.includes('*')) return origin;
       if (origin.startsWith('app://') || origin.startsWith('file://')) return origin;
+      try {
+        if (requestHost && new URL(origin).host === requestHost) return origin;
+      } catch {
+        // Ignore malformed Origin header
+      }
       return origins[0] ?? origin;
     },
     allowHeaders: ['Content-Type', 'Authorization'],
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     credentials: true,
   })(c, next);
+});
+
+app.use('*', async (c, next) => {
+  if (shouldWarmDb(c.req.method, c.req.path)) {
+    await warmDb(c.env);
+  }
+  return next();
 });
 
 app.onError(errorHandler);

@@ -13,6 +13,10 @@ export function createDb(connectionString: string) {
     pool = new Pool({
       connectionString: getDatabaseConnectionString(connectionString),
       max: 5,
+      connectionTimeoutMillis: 10000,
+    });
+    pool.on('error', (error) => {
+      console.error('[db] unexpected pool error', error);
     });
     pools.set(connectionString, pool);
   }
