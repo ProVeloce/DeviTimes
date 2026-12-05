@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef } from 'react';
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ProtectedRoute, AdminRoute } from '@/components/auth/ProtectedRoute';
@@ -8,6 +8,11 @@ import { Toaster } from '@/components/ui/toast';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAuthStore } from '@/store/auth.store';
 import { getPendingMutationCount, syncPendingMutations, useSyncStatus } from '@/lib/offline-sync';
+import {
+  hydrateQueryCache,
+  preloadAllAppData,
+  subscribeQueryCachePersistence,
+} from '@/lib/query-cache';
 
 const DashboardPage = lazy(() => import('@/pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
 const PosPage = lazy(() => import('@/pages/PosPage').then((m) => ({ default: m.PosPage })));
@@ -92,6 +97,24 @@ function AppRoutes() {
 
 export default function App() {
   const userId = useAuthStore((s) => s.user?.id);
+  const userRole = useAuthStore((s) => s.user?.role);
+  const token = useAuthStore((s) => s.token);
+  const pendingCount = useSyncStatus((s) => s.pendingCount);
+  const hydratedUserRef = useRef<string | undefined>(undefined);
+
+  useMemo(() => {
+    if (hydratedUserRef.current !== userId) {
+      queryClient.clear();
+      hydratedUserRef.current = userId;
+      if (userId) {
+        hydrateQueryCache(queryClient, userId);
+      }
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    return subscribeQueryCachePersistence(queryClient, () => useAuthStore.getState().user?.id);
+  }, []);
 
   useEffect(() => {
     const blurNumberInputOnWheel = (event: WheelEvent) => {
@@ -118,28 +141,55 @@ export default function App() {
         error: error instanceof Error ? error.message : 'Could not load offline changes.',
       });
     });
-    const handleOnlineStateChange = async () => {
+
+    const syncAndRefresh = async () => {
       const online = navigator.onLine;
       useSyncStatus.getState().set({ online });
       if (online) {
         await syncPendingMutations();
+        if (token && userId) {
+          void preloadAllAppData(queryClient, userRole);
+        }
       }
     };
 
-    window.addEventListener('online', handleOnlineStateChange);
-    window.addEventListener('offline', handleOnlineStateChange);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void syncAndRefresh();
+      }
+    };
+
+    window.addEventListener('online', syncAndRefresh);
+    window.addEventListener('offline', syncAndRefresh);
+    window.addEventListener('focus', syncAndRefresh);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     const handleSyncComplete = () => {
       void queryClient.invalidateQueries();
+      if (navigator.onLine && token && userId) {
+        void preloadAllAppData(queryClient, userRole);
+      }
     };
     window.addEventListener('offline-sync-complete', handleSyncComplete);
-    void handleOnlineStateChange();
+    void syncAndRefresh();
 
     return () => {
-      window.removeEventListener('online', handleOnlineStateChange);
-      window.removeEventListener('offline', handleOnlineStateChange);
+      window.removeEventListener('online', syncAndRefresh);
+      window.removeEventListener('offline', syncAndRefresh);
+      window.removeEventListener('focus', syncAndRefresh);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('offline-sync-complete', handleSyncComplete);
     };
-  }, [userId]);
+  }, [userId, userRole, token]);
+
+  useEffect(() => {
+    if (!token || !userId || pendingCount === 0) return;
+    const interval = window.setInterval(() => {
+      if (navigator.onLine) {
+        void syncPendingMutations();
+      }
+    }, 10_000);
+    return () => window.clearInterval(interval);
+  }, [token, userId, pendingCount]);
 
   return (
     <QueryClientProvider client={queryClient}>

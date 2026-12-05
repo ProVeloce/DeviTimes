@@ -1,4 +1,9 @@
-import { readCachedResponse, writeCachedResponse } from '@/lib/offline-sync';
+import {
+  readCachedResponse,
+  syncPendingMutations,
+  useSyncStatus,
+  writeCachedResponse,
+} from '@/lib/offline-sync';
 import { useAuthStore } from '@/store/auth.store';
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '/api';
@@ -81,6 +86,9 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
 
     if (body.success === true && 'data' in body) {
       if (method === 'GET') await writeCachedResponse(path, body.data);
+      if (navigator.onLine && useSyncStatus.getState().pendingCount > 0) {
+        void syncPendingMutations();
+      }
       return body.data as T;
     }
 

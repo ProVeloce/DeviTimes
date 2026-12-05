@@ -18,9 +18,12 @@ import {
 import { useAuthStore } from '@/store/auth.store';
 import { toast } from '@/components/ui/toast';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 export function InvoicesPage() {
   const [search, setSearch] = useState('');
+  const [pendingCancelInvoice, setPendingCancelInvoice] = useState<Invoice | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const isAdmin = useAuthStore((s) => s.isAdmin);
   const queryClient = useQueryClient();
 
@@ -97,15 +100,13 @@ export function InvoicesPage() {
     }
   };
 
-  const handleCancel = async (invoice: Invoice) => {
-    const offlineBill = invoice.status === 'SYNC_PENDING';
-    const confirmation = offlineBill
-      ? 'Remove this bill from this device? It has not synced yet.'
-      : 'Cancel this invoice and restore stock?';
-    if (!confirm(confirmation)) return;
+  const handleCancelConfirm = async () => {
+    if (!pendingCancelInvoice) return;
+    setCancelling(true);
     try {
-      const result = await cancelInvoice(invoice);
+      const result = await cancelInvoice(pendingCancelInvoice);
       await queryClient.invalidateQueries({ queryKey: ['invoices'] });
+      setPendingCancelInvoice(null);
       if (result.removedLocally) {
         toast('Bill removed', 'The unsynced bill was removed from this device');
       } else if (result.pending) {
@@ -115,6 +116,8 @@ export function InvoicesPage() {
       }
     } catch (error) {
       toast('Cancellation failed', error instanceof Error ? error.message : 'Unable to cancel invoice', 'error');
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -184,7 +187,7 @@ export function InvoicesPage() {
                               size="sm"
                               variant="ghost"
                               className="text-xs text-red-500"
-                              onClick={() => handleCancel(inv)}
+                              onClick={() => setPendingCancelInvoice(inv)}
                             >
                               {inv.status === 'SYNC_PENDING' ? 'Remove' : 'Cancel'}
                             </Button>
@@ -199,6 +202,23 @@ export function InvoicesPage() {
           </div>
         </CardContent>
       </Card>
+      <ConfirmDialog
+        open={pendingCancelInvoice !== null}
+        onOpenChange={(open) => {
+          if (!open && !cancelling) setPendingCancelInvoice(null);
+        }}
+        title={pendingCancelInvoice?.status === 'SYNC_PENDING' ? 'Remove unsynced bill?' : 'Cancel invoice?'}
+        description={
+          pendingCancelInvoice?.status === 'SYNC_PENDING'
+            ? `Remove ${pendingCancelInvoice.invoiceNumber} from this device? It has not synced to the server yet.`
+            : `Cancel invoice ${pendingCancelInvoice?.invoiceNumber ?? ''} and restore its item stock?`
+        }
+        confirmLabel={pendingCancelInvoice?.status === 'SYNC_PENDING' ? 'Remove bill' : 'Cancel invoice'}
+        cancelLabel="Keep"
+        destructive
+        loading={cancelling}
+        onConfirm={handleCancelConfirm}
+      />
     </div>
   );
 }
