@@ -28,12 +28,14 @@ import {
   type ManagedUser,
   type UserInput,
 } from '@/services/users.service';
+import { listBranches } from '@/services/branches.service';
 
 interface UserForm {
   username: string;
   email: string;
   name: string;
   role: Role;
+  branchId: string;
   isActive: boolean;
   password: string;
 }
@@ -43,6 +45,7 @@ const emptyForm: UserForm = {
   email: '',
   name: '',
   role: 'CASHIER',
+  branchId: '',
   isActive: true,
   password: '',
 };
@@ -64,6 +67,7 @@ function readUserDraft(userId?: string): UserForm {
       name: typeof parsed.name === 'string' ? parsed.name : '',
       email: typeof parsed.email === 'string' ? parsed.email : '',
       role: parsed.role === 'ADMIN' || parsed.role === 'CASHIER' ? parsed.role : 'CASHIER',
+      branchId: typeof parsed.branchId === 'string' ? parsed.branchId : '',
       isActive: typeof parsed.isActive === 'boolean' ? parsed.isActive : true,
     };
   } catch {
@@ -78,6 +82,7 @@ function writeUserDraft(userId: string | undefined, form: UserForm): void {
       name: form.name,
       email: form.email,
       role: form.role,
+      branchId: form.branchId,
       isActive: form.isActive,
     };
     window.localStorage.setItem(getUserDraftKey(userId), JSON.stringify(draft));
@@ -98,7 +103,7 @@ function getErrorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
 }
 
-export function UsersPage() {
+export function UsersPage({ embedded = false }: { embedded?: boolean }) {
   const queryClient = useQueryClient();
   const currentUserId = useAuthStore((state) => state.user?.id);
   const [search, setSearch] = useState('');
@@ -112,6 +117,13 @@ export function UsersPage() {
     queryKey: ['users'],
     queryFn: listUsers,
   });
+
+  const branchesQuery = useQuery({
+    queryKey: ['branches'],
+    queryFn: listBranches,
+  });
+  const branches = branchesQuery.data ?? [];
+  const activeBranches = branches.filter((b) => b.isActive);
 
   const saveMutation = useMutation({
     mutationFn: ({ userId, data }: { userId?: string; data: UserInput }) => {
@@ -177,7 +189,11 @@ export function UsersPage() {
 
   const openNewUserDialog = () => {
     setEditingUser(null);
-    setForm(readUserDraft(currentUserId));
+    const draft = readUserDraft(currentUserId);
+    setForm({
+      ...draft,
+      branchId: draft.branchId || activeBranches[0]?.id || '',
+    });
     setFormError(null);
     setDialogOpen(true);
   };
@@ -189,6 +205,7 @@ export function UsersPage() {
       name: user.name,
       email: user.email,
       role: user.role,
+      branchId: user.branchId ?? activeBranches[0]?.id ?? '',
       isActive: user.isActive,
       password: '',
     });
@@ -205,11 +222,16 @@ export function UsersPage() {
       setFormError('Enter either a username or an email.');
       return;
     }
+    if (!form.branchId) {
+      setFormError('Please select a branch for this user.');
+      return;
+    }
     const data: UserInput = {
       name: form.name.trim(),
       email: trimmedEmail || trimmedUsername,
       username: trimmedUsername,
       role: form.role,
+      branchId: form.branchId,
       isActive: form.isActive,
       ...(form.password ? { password: form.password } : {}),
     };
@@ -222,15 +244,17 @@ export function UsersPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Manage Users" description="Manage shop accounts, roles, and access">
-        <Button variant="accent" onClick={openNewUserDialog}>
-          <Plus className="h-4 w-4" />
-          Add user
-        </Button>
-      </PageHeader>
+      {!embedded && (
+        <PageHeader title="Manage Users" description="Manage shop accounts, roles, and access">
+          <Button variant="accent" onClick={openNewUserDialog}>
+            <Plus className="h-4 w-4" />
+            Add user
+          </Button>
+        </PageHeader>
+      )}
 
       <Card>
-        <CardHeader className="flex-row items-center gap-3">
+        <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
           <div className="relative w-full max-w-sm">
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-[var(--color-muted-foreground)]" />
             <Input
@@ -241,13 +265,20 @@ export function UsersPage() {
               onChange={(event) => setSearch(event.target.value)}
             />
           </div>
+          {embedded && (
+            <Button variant="accent" onClick={openNewUserDialog}>
+              <Plus className="h-4 w-4" />
+              Add user
+            </Button>
+          )}
         </CardHeader>
         <CardContent className="p-0">
           <div className="overflow-auto">
-            <table className="data-table w-full min-w-[760px] text-sm">
+            <table className="data-table w-full min-w-[820px] text-sm">
               <thead className="text-left">
                 <tr>
                   <th className="p-3">User</th>
+                  <th className="p-3">Branch</th>
                   <th className="p-3">Role</th>
                   <th className="p-3">Password access</th>
                   <th className="p-3">Status</th>
@@ -258,13 +289,13 @@ export function UsersPage() {
               <tbody>
                 {usersQuery.isLoading ? (
                   <tr>
-                    <td colSpan={6} className="p-8 text-center text-[var(--color-muted-foreground)]">
+                    <td colSpan={7} className="p-8 text-center text-[var(--color-muted-foreground)]">
                       Loading users…
                     </td>
                   </tr>
                 ) : usersQuery.isError ? (
                   <tr>
-                    <td colSpan={6} className="p-8 text-center" role="alert">
+                    <td colSpan={7} className="p-8 text-center" role="alert">
                       <p className="text-red-600">
                         {getErrorMessage(usersQuery.error, 'Could not load users.')}
                       </p>
@@ -280,13 +311,17 @@ export function UsersPage() {
                   </tr>
                 ) : filteredUsers.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="p-8 text-center text-[var(--color-muted-foreground)]">
+                    <td colSpan={7} className="p-8 text-center text-[var(--color-muted-foreground)]">
                       {search ? 'No users match your search.' : 'No users have been added yet.'}
                     </td>
                   </tr>
                 ) : (
                   filteredUsers.map((user) => {
                     const isCurrentUser = user.id === currentUserId;
+                    const branchLabel =
+                      user.branchName ??
+                      branches.find((b) => b.id === user.branchId)?.name ??
+                      'Unassigned';
                     return (
                       <tr key={user.id} className="border-t">
                         <td className="p-3">
@@ -311,6 +346,7 @@ export function UsersPage() {
                             )}
                           </p>
                         </td>
+                        <td className="p-3 text-xs font-medium">{branchLabel}</td>
                         <td className="p-3">
                           <Badge variant={user.role === 'ADMIN' ? 'accent' : 'default'}>
                             {user.role === 'ADMIN' ? 'Admin' : 'Cashier'}
@@ -440,6 +476,23 @@ export function UsersPage() {
                 configured on the backend, unless you set a password.
               </p>
             )}
+            <div className="space-y-1.5">
+              <Label htmlFor="user-branch">Branch</Label>
+              <select
+                id="user-branch"
+                required
+                className="flex h-10 w-full rounded-lg border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]/25"
+                value={form.branchId}
+                onChange={(event) => updateForm({ ...form, branchId: event.target.value })}
+              >
+                <option value="">Select branch…</option>
+                {branches.map((branch) => (
+                  <option key={branch.id} value={branch.id} disabled={!branch.isActive}>
+                    {branch.name} ({branch.code}){!branch.isActive ? ' — Inactive' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="user-role">Role</Label>

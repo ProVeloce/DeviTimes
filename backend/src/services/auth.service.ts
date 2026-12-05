@@ -1,6 +1,7 @@
 import { and, desc, eq, lt, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../db/index.js';
-import { invoices, mfaLoginChallenges, stockHistory, users } from '../db/schema/index.js';
+import { branches, invoices, mfaLoginChallenges, stockHistory, users } from '../db/schema/index.js';
+import { ensureDefaultBranch } from './branch.service.js';
 import { signMfaChallengeToken, signToken, verifyMfaChallengeToken } from '../auth/jwt.js';
 import { hashPassword, needsPasswordRehash, verifyPassword } from '../utils/password.js';
 import { newId } from '../utils/id.js';
@@ -588,6 +589,7 @@ async function createLoginResult(
       username: user.username ?? null,
       name: user.name,
       role: user.role,
+      branchId: user.branchId ?? null,
       mfaEnabled: user.mfaEnabled,
     },
   };
@@ -601,6 +603,7 @@ export async function createUser(
     password: string;
     name: string;
     role?: 'ADMIN' | 'CASHIER';
+    branchId?: string;
     isActive?: boolean;
   }
 ) {
@@ -627,6 +630,18 @@ export async function createUser(
       if (existingUsername) throw new AppError('Username already taken', 409);
     }
 
+    let resolvedBranchId = data.branchId?.trim() || null;
+    if (resolvedBranchId) {
+      const [branch] = await tx
+        .select({ id: branches.id })
+        .from(branches)
+        .where(eq(branches.id, resolvedBranchId))
+        .limit(1);
+      if (!branch) throw new AppError('Selected branch does not exist', 400);
+    } else {
+      resolvedBranchId = await ensureDefaultBranch(tx as unknown as Database);
+    }
+
     const now = new Date();
     const id = newId();
     await tx.insert(users).values({
@@ -636,6 +651,7 @@ export async function createUser(
       password: await hashPassword(data.password),
       name: data.name,
       role: data.role ?? 'CASHIER',
+      branchId: resolvedBranchId,
       isActive: data.isActive ?? true,
       createdAt: now,
       updatedAt: now,
@@ -648,6 +664,7 @@ export async function createUser(
         username: users.username,
         name: users.name,
         role: users.role,
+        branchId: users.branchId,
         isActive: users.isActive,
         mfaEnabled: users.mfaEnabled,
         createdAt: users.createdAt,
@@ -671,6 +688,7 @@ export async function updateUser(
     password?: string;
     name: string;
     role: 'ADMIN' | 'CASHIER';
+    branchId?: string;
     isActive: boolean;
   }
 ) {
@@ -729,6 +747,16 @@ export async function updateUser(
       }
     }
 
+    let resolvedBranchId = data.branchId?.trim();
+    if (resolvedBranchId) {
+      const [branch] = await tx
+        .select({ id: branches.id })
+        .from(branches)
+        .where(eq(branches.id, resolvedBranchId))
+        .limit(1);
+      if (!branch) throw new AppError('Selected branch does not exist', 400);
+    }
+
     await tx
       .update(users)
       .set({
@@ -739,6 +767,7 @@ export async function updateUser(
           : {}),
         name: data.name,
         role: data.role,
+        ...(resolvedBranchId ? { branchId: resolvedBranchId } : {}),
         isActive: data.isActive,
         ...(data.password ? { password: await hashPassword(data.password) } : {}),
         updatedAt: new Date(),
@@ -752,6 +781,7 @@ export async function updateUser(
         username: users.username,
         name: users.name,
         role: users.role,
+        branchId: users.branchId,
         isActive: users.isActive,
         mfaEnabled: users.mfaEnabled,
         createdAt: users.createdAt,
@@ -814,12 +844,15 @@ export async function listUsers(db: Database) {
       username: users.username,
       name: users.name,
       role: users.role,
+      branchId: users.branchId,
+      branchName: branches.name,
       isActive: users.isActive,
       createdAt: users.createdAt,
       updatedAt: users.updatedAt,
       hasPassword: sql<boolean>`${users.password} IS NOT NULL`,
     })
     .from(users)
+    .leftJoin(branches, eq(users.branchId, branches.id))
     .orderBy(desc(users.createdAt));
 }
 
@@ -831,6 +864,7 @@ export async function getUserProfile(db: Database, userId: string) {
       username: users.username,
       name: users.name,
       role: users.role,
+      branchId: users.branchId,
       hasPassword: sql<boolean>`${users.password} IS NOT NULL`,
       mfaEnabled: users.mfaEnabled,
     })

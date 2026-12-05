@@ -18,6 +18,20 @@ const timestamps = {
     .defaultNow(),
 };
 
+export const branches = pgTable(
+  'branches',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    code: text('code').notNull().unique(),
+    address: text('address'),
+    phone: text('phone'),
+    isActive: boolean('is_active').notNull().default(true),
+    ...timestamps,
+  },
+  (t) => [index('branches_code_idx').on(t.code)]
+);
+
 export const users = pgTable(
   'users',
   {
@@ -28,6 +42,7 @@ export const users = pgTable(
     password: text('password'),
     name: text('name').notNull(),
     role: text('role').$type<'ADMIN' | 'CASHIER'>().notNull().default('CASHIER'),
+    branchId: text('branch_id').references(() => branches.id, { onDelete: 'set null' }),
     isActive: boolean('is_active').notNull().default(true),
     authVersion: integer('auth_version').notNull().default(0),
     mfaEnabled: boolean('mfa_enabled').notNull().default(false),
@@ -159,6 +174,7 @@ export const invoices = pgTable(
     id: text('id').primaryKey(),
     invoiceNumber: text('invoice_number').notNull().unique(),
     customerId: text('customer_id').references(() => customers.id, { onDelete: 'set null' }),
+    branchId: text('branch_id').references(() => branches.id, { onDelete: 'set null' }),
     userId: text('user_id')
       .notNull()
       .references(() => users.id),
@@ -232,6 +248,7 @@ export const stockHistory = pgTable(
     clientRequestId: text('client_request_id').unique(),
     notes: text('notes'),
     userId: text('user_id'),
+    branchId: text('branch_id').references(() => branches.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
       .notNull()
       .defaultNow(),
@@ -268,7 +285,31 @@ export const backups = pgTable(
   (t) => [index('backups_created_at_idx').on(t.createdAt)]
 );
 
+export const branchStocks = pgTable(
+  'branch_stocks',
+  {
+    id: text('id').primaryKey(),
+    branchId: text('branch_id')
+      .notNull()
+      .references(() => branches.id, { onDelete: 'cascade' }),
+    productId: text('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    variantId: text('variant_id').references(() => productVariants.id, { onDelete: 'cascade' }),
+    stockQuantity: integer('stock_quantity').notNull().default(0),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index('branch_stocks_branch_id_idx').on(t.branchId),
+    index('branch_stocks_product_id_idx').on(t.productId),
+  ]
+);
+
 export const schema = {
+  branches,
+  branchStocks,
   users,
   categories,
   suppliers,

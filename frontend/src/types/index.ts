@@ -6,8 +6,38 @@ export interface User {
   username?: string | null;
   name: string;
   role: Role;
+  branchId?: string | null;
   hasPassword?: boolean;
   mfaEnabled?: boolean;
+}
+
+export interface Branch {
+  id: string;
+  name: string;
+  code: string;
+  address?: string | null;
+  phone?: string | null;
+  isActive: boolean;
+  userCount?: number;
+  totalUnits?: number;
+  allocatedItems?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface BranchStockItem {
+  productId: string;
+  variantId: string | null;
+  code: string;
+  name: string;
+  totalStock: number;
+  byBranch: Record<string, number>;
+}
+
+export interface BranchStockSummary {
+  branches: Branch[];
+  totalStock: number;
+  items: BranchStockItem[];
 }
 
 export interface Category {

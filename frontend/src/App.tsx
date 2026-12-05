@@ -11,7 +11,7 @@ import { InventoryPage } from '@/pages/InventoryPage';
 import { InvoicesPage } from '@/pages/InvoicesPage';
 import { CustomersPage } from '@/pages/CustomersPage';
 import { ReportsPage } from '@/pages/ReportsPage';
-import { UsersPage } from '@/pages/UsersPage';
+import { AdministrationPage } from '@/pages/AdministrationPage';
 import { ProfilePage } from '@/pages/ProfilePage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { Toaster } from '@/components/ui/toast';
@@ -83,10 +83,18 @@ function AppRoutes() {
           }
         />
         <Route
+          path="administration"
+          element={
+            <AdminRoute>
+              <AdministrationPage />
+            </AdminRoute>
+          }
+        />
+        <Route
           path="users"
           element={
             <AdminRoute>
-              <UsersPage />
+              <Navigate to="/administration" replace />
             </AdminRoute>
           }
         />

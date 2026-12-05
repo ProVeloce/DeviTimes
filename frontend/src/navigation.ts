@@ -35,7 +35,7 @@ export const navigationItems: readonly NavigationItem[] = [
   { to: '/customers', icon: ContactRound, label: 'Customers', roles: adminsOnly },
   { to: '/profile', icon: UserRound, label: 'Profile', roles: allRoles },
   { to: '/reports', icon: BarChart3, label: 'Reports', roles: adminsOnly },
-  { to: '/users', icon: UsersRound, label: 'Manage Users', roles: adminsOnly },
+  { to: '/administration', icon: UsersRound, label: 'Administration', roles: adminsOnly },
   { to: '/settings', icon: Settings, label: 'Settings', roles: adminsOnly },
 ];
 

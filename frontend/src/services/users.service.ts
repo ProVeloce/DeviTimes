@@ -2,6 +2,8 @@ import { api } from '@/lib/api';
 import type { Role, User } from '@/types';
 
 export interface ManagedUser extends User {
+  branchId?: string | null;
+  branchName?: string | null;
   isActive: boolean;
   hasPassword: boolean;
   createdAt: string;
@@ -13,6 +15,7 @@ export interface UserInput {
   username?: string;
   name: string;
   role: Role;
+  branchId?: string;
   isActive: boolean;
   password?: string;
 }

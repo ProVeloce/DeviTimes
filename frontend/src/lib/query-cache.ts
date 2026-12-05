@@ -2,6 +2,7 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import { api, runWithNetworkRefresh } from '@/lib/api';
 import { preloadPrintAssets } from '@/lib/invoice-print';
 import { getMe } from '@/services/auth.service';
+import { getBranchStockSummary, listBranches } from '@/services/branches.service';
 import { listCategories } from '@/services/categories.service';
 import { listCustomerDirectory, searchCustomers } from '@/services/customers.service';
 import { listStockHistory } from '@/services/inventory.service';
@@ -157,10 +158,20 @@ export function preloadAllAppData(
       queryFn: () => runWithNetworkRefresh(() => searchCustomers()),
       staleTime: 0,
     }),
+    queryClient.fetchQuery({
+      queryKey: ['branches'],
+      queryFn: () => runWithNetworkRefresh(listBranches),
+      staleTime: 0,
+    }),
   ];
 
   if (role === 'ADMIN') {
     tasks.push(
+      queryClient.fetchQuery({
+        queryKey: ['branch-stock-summary'],
+        queryFn: () => runWithNetworkRefresh(getBranchStockSummary),
+        staleTime: 0,
+      }),
       queryClient.fetchQuery({
         queryKey: ['customer-directory'],
         queryFn: () => runWithNetworkRefresh(listCustomerDirectory),

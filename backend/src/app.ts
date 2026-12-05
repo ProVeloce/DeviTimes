@@ -10,9 +10,11 @@ import { errorHandler } from './middleware/error.js';
 import { createRateLimiter } from './middleware/rate-limit.js';
 import { createDb } from './db/index.js';
 import { ensureDefaultSettings } from './services/settings.service.js';
+import { ensureDefaultBranch } from './services/branch.service.js';
 import { fail, ok } from './utils/response.js';
 
 import authRoutes from './routes/auth.routes.js';
+import branchesRoutes from './routes/branches.routes.js';
 import productsRoutes from './routes/products.routes.js';
 import invoicesRoutes from './routes/invoices.routes.js';
 import inventoryRoutes from './routes/inventory.routes.js';
@@ -168,6 +170,7 @@ app.get('/api/cron/keepalive', async (c) => {
 });
 
 app.route('/api/auth', authRoutes);
+app.route('/api/branches', branchesRoutes);
 app.route('/api/products', productsRoutes);
 app.route('/api/invoices', invoicesRoutes);
 app.route('/api/inventory', inventoryRoutes);
@@ -211,7 +214,34 @@ export async function warmDb(env: AppEnv['Bindings']) {
           sql`CREATE UNIQUE INDEX IF NOT EXISTS "users_username_unique" ON "users" ("username")`
         )
       )
+      .then(() =>
+        db.execute(
+          sql`CREATE TABLE IF NOT EXISTS "branches" ("id" text PRIMARY KEY NOT NULL, "name" text NOT NULL, "code" text NOT NULL UNIQUE, "address" text, "phone" text, "is_active" boolean DEFAULT true NOT NULL, "created_at" timestamp with time zone DEFAULT now() NOT NULL, "updated_at" timestamp with time zone DEFAULT now() NOT NULL)`
+        )
+      )
+      .then(() =>
+        db.execute(
+          sql`CREATE TABLE IF NOT EXISTS "branch_stocks" ("id" text PRIMARY KEY NOT NULL, "branch_id" text NOT NULL REFERENCES "branches"("id") ON DELETE CASCADE, "product_id" text NOT NULL REFERENCES "products"("id") ON DELETE CASCADE, "variant_id" text REFERENCES "product_variants"("id") ON DELETE CASCADE, "stock_quantity" integer DEFAULT 0 NOT NULL, "updated_at" timestamp with time zone DEFAULT now() NOT NULL)`
+        )
+      )
+      .then(() =>
+        db.execute(
+          sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "branch_id" text REFERENCES "branches"("id") ON DELETE SET NULL`
+        )
+      )
+      .then(() =>
+        db.execute(
+          sql`ALTER TABLE "invoices" ADD COLUMN IF NOT EXISTS "branch_id" text REFERENCES "branches"("id") ON DELETE SET NULL`
+        )
+      )
+      .then(() =>
+        db.execute(
+          sql`ALTER TABLE "stock_history" ADD COLUMN IF NOT EXISTS "branch_id" text REFERENCES "branches"("id") ON DELETE SET NULL`
+        )
+      )
       .then(() => ensureDefaultSettings(db))
+      .then(() => ensureDefaultBranch(db))
+      .then(() => undefined)
       .catch((error: unknown) => {
         settingsReady = null;
         throw error;

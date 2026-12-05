@@ -30,6 +30,11 @@ const optionalEmailOrIdentifierSchema = z.preprocess(
   userIdentifierSchema.optional()
 );
 
+const optionalBranchIdSchema = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z.string().trim().min(1).max(128).optional()
+);
+
 export const createUserSchema = z
   .object({
     email: optionalEmailOrIdentifierSchema,
@@ -37,6 +42,7 @@ export const createUserSchema = z
     password: z.string().min(6).max(128),
     name: z.string().trim().min(2).max(100),
     role: z.enum(['ADMIN', 'CASHIER']).optional(),
+    branchId: optionalBranchIdSchema,
     isActive: z.boolean().optional(),
   })
   .refine((data) => Boolean(data.email || data.username), {
@@ -51,6 +57,7 @@ export const updateUserSchema = z
     password: z.string().min(6).max(128).optional(),
     name: z.string().trim().min(2).max(100),
     role: z.enum(['ADMIN', 'CASHIER']),
+    branchId: optionalBranchIdSchema,
     isActive: z.boolean(),
   })
   .refine((data) => Boolean(data.email || data.username), {
