@@ -154,6 +154,12 @@ export function InvoicesPage() {
               <tbody>
                 {isLoading ? (
                   <tr><td colSpan={6} className="p-8 text-center">Loading...</td></tr>
+                ) : invoices.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="p-8 text-center text-[var(--color-muted-foreground)]">
+                      No invoices found
+                    </td>
+                  </tr>
                 ) : (
                   invoices.map((inv) => (
                     <tr key={inv.id} className="border-t">

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'devi-times-shell-v3';
+const CACHE_NAME = 'devi-times-shell-v4';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -8,6 +8,7 @@ self.addEventListener('install', (event) => {
       const response = await fetch('/');
       if (!response.ok) throw new Error('Could not cache the app shell.');
       await cache.put('/', response.clone());
+      await cache.put('/index.html', response.clone());
       const html = await response.text();
       const assets = [...html.matchAll(/(?:src|href)="([^"]+\.(?:js|css|ico|png|svg|webmanifest))"/g)].map(
         (match) => match[1]
@@ -49,8 +50,11 @@ self.addEventListener('fetch', (event) => {
     (async () => {
       const cache = await caches.open(CACHE_NAME);
       const cached =
-        (await cache.match(request)) ??
-        (request.mode === 'navigate' ? await cache.match('/', { ignoreSearch: true }) : undefined);
+        (await cache.match(request, { ignoreSearch: true })) ??
+        (request.mode === 'navigate'
+          ? (await cache.match('/', { ignoreSearch: true })) ??
+            (await cache.match('/index.html', { ignoreSearch: true }))
+          : undefined);
 
       const networkPromise = fetch(request)
         .then((response) => {

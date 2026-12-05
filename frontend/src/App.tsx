@@ -26,11 +26,15 @@ import {
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
+      networkMode: 'always',
       staleTime: Infinity,
       gcTime: 24 * 60 * 60 * 1000,
       refetchOnMount: false,
       refetchOnWindowFocus: false,
       retry: 1,
+    },
+    mutations: {
+      networkMode: 'always',
     },
   },
 });
