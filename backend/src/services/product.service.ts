@@ -6,6 +6,11 @@ import {
   stockHistory,
   categories,
   suppliers,
+  customers,
+  invoices,
+  invoiceItems,
+  payments,
+  users,
 } from '../db/schema/index.js';
 import { newId } from '../utils/id.js';
 import { AppError } from '../utils/response.js';
@@ -365,4 +370,110 @@ export async function listStockHistory(db: Database, page = 1, limit = 50) {
 
   const [{ count }] = await db.select({ count: sql<number>`count(*)::int` }).from(stockHistory);
   return { data: enriched, total: count, page, limit };
+}
+
+export async function getStockHistoryDetail(db: Database, id: string) {
+  const [entry] = await db
+    .select()
+    .from(stockHistory)
+    .where(eq(stockHistory.id, id))
+    .limit(1);
+  if (!entry) throw new AppError('Stock history entry not found', 404);
+
+  const [[product], [variant], [adjustedBy]] = await Promise.all([
+    entry.productId
+      ? db.select().from(products).where(eq(products.id, entry.productId)).limit(1)
+      : Promise.resolve([null]),
+    entry.variantId
+      ? db.select().from(productVariants).where(eq(productVariants.id, entry.variantId)).limit(1)
+      : Promise.resolve([null]),
+    entry.userId
+      ? db
+          .select({ id: users.id, name: users.name, email: users.email, role: users.role })
+          .from(users)
+          .where(eq(users.id, entry.userId))
+          .limit(1)
+      : Promise.resolve([null]),
+  ]);
+
+  let categoryName: string | null = null;
+  if (product?.categoryId) {
+    const [cat] = await db
+      .select({ name: categories.name })
+      .from(categories)
+      .where(eq(categories.id, product.categoryId))
+      .limit(1);
+    categoryName = cat?.name ?? null;
+  }
+
+  let purchase: {
+    id: string;
+    invoiceNumber: string;
+    status: string;
+    subtotal: number;
+    discount: number;
+    gstAmount: number;
+    grandTotal: number;
+    notes: string | null;
+    createdAt: Date;
+    billedBy: { id: string; name: string } | null;
+    items: Array<typeof invoiceItems.$inferSelect>;
+    payments: Array<typeof payments.$inferSelect>;
+  } | null = null;
+  let customer: typeof customers.$inferSelect | null = null;
+
+  if (entry.reference) {
+    const [inv] = await db
+      .select()
+      .from(invoices)
+      .where(eq(invoices.invoiceNumber, entry.reference))
+      .limit(1);
+    if (inv) {
+      const [items, paymentRows, [billedBy], [cust]] = await Promise.all([
+        db.select().from(invoiceItems).where(eq(invoiceItems.invoiceId, inv.id)),
+        db.select().from(payments).where(eq(payments.invoiceId, inv.id)),
+        db
+          .select({ id: users.id, name: users.name })
+          .from(users)
+          .where(eq(users.id, inv.userId))
+          .limit(1),
+        inv.customerId
+          ? db.select().from(customers).where(eq(customers.id, inv.customerId)).limit(1)
+          : Promise.resolve([null]),
+      ]);
+      purchase = {
+        id: inv.id,
+        invoiceNumber: inv.invoiceNumber,
+        status: inv.status,
+        subtotal: inv.subtotal,
+        discount: inv.discount,
+        gstAmount: inv.gstAmount,
+        grandTotal: inv.grandTotal,
+        notes: inv.notes ?? null,
+        createdAt: inv.createdAt,
+        billedBy: billedBy ?? null,
+        items,
+        payments: paymentRows,
+      };
+      customer = cust ?? null;
+    }
+  }
+
+  return {
+    adjustment: {
+      id: entry.id,
+      type: entry.type,
+      quantity: entry.quantity,
+      previousQty: entry.previousQty,
+      newQty: entry.newQty,
+      reference: entry.reference ?? null,
+      notes: entry.notes ?? null,
+      createdAt: entry.createdAt,
+      adjustedBy: adjustedBy ?? null,
+    },
+    product: product ? { ...product, categoryName } : null,
+    variant: variant ?? null,
+    customer,
+    purchase,
+  };
 }

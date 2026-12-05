@@ -20,6 +20,12 @@ inventory.get('/history', async (c) => {
   return ok(c, result);
 });
 
+inventory.get('/history/:id', async (c) => {
+  const db = createDb(c.env.DATABASE_URL);
+  const detail = await productService.getStockHistoryDetail(db, c.req.param('id'));
+  return ok(c, detail);
+});
+
 inventory.post('/adjust', adminOnly, async (c) => {
   let raw: unknown;
   try {

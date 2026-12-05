@@ -12,6 +12,8 @@ export interface ProductPick {
   variantId?: string;
   label: string;
   stockQuantity: number;
+  product?: Product;
+  variant?: ProductVariant;
 }
 
 interface Props {
@@ -41,6 +43,9 @@ export function ProductSearchInput({ value, onChange, label = 'Product name', di
   useEffect(() => {
     if (value) {
       setQuery(value.label);
+      setPendingProduct(null);
+    } else {
+      setQuery('');
       setPendingProduct(null);
     }
   }, [value]);
@@ -81,6 +86,7 @@ export function ProductSearchInput({ value, onChange, label = 'Product name', di
       productId: product.id,
       label: `${product.name} (${product.code})`,
       stockQuantity: product.stockQuantity,
+      product,
     });
     setQuery(`${product.name} (${product.code})`);
     setOpen(false);
@@ -93,6 +99,8 @@ export function ProductSearchInput({ value, onChange, label = 'Product name', di
       variantId: variant.id,
       label: variantLabel(variant, product.name),
       stockQuantity: variant.stockQuantity,
+      product,
+      variant,
     });
     setQuery(variantLabel(variant, product.name));
     setOpen(false);

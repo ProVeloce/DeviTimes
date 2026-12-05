@@ -1,6 +1,6 @@
 import { api } from '@/lib/api';
 import { queueMutation, readCachedResponse, writeCachedResponse } from '@/lib/offline-sync';
-import type { Customer, CustomerDirectoryEntry } from '@/types';
+import type { Customer, CustomerDirectoryEntry, Invoice } from '@/types';
 
 export interface CustomerInput {
   name: string;
@@ -36,6 +36,14 @@ export async function searchCustomers(search?: string): Promise<Customer[]> {
 
 export async function listCustomerDirectory(): Promise<CustomerDirectoryEntry[]> {
   return api<CustomerDirectoryEntry[]>('/customers/directory');
+}
+
+export async function getCustomerPurchases(
+  customerId: string
+): Promise<{ customer: Customer; purchases: Invoice[] }> {
+  return api<{ customer: Customer; purchases: Invoice[] }>(
+    `/customers/${encodeURIComponent(customerId)}/purchases`
+  );
 }
 
 export async function createCustomer(input: CustomerInput): Promise<Customer> {

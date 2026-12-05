@@ -1,9 +1,12 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowLeft,
+  ChevronRight,
   Pencil,
   Phone,
   Plus,
+  ReceiptText,
   RotateCcw,
   Search,
   Users,
@@ -25,12 +28,13 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { toast } from '@/components/ui/toast';
 import {
   createCustomer,
+  getCustomerPurchases,
   listCustomerDirectory,
   updateCustomer,
   type CustomerInput,
 } from '@/services/customers.service';
 import { useAuthStore } from '@/store/auth.store';
-import type { CustomerDirectoryEntry } from '@/types';
+import type { CustomerDirectoryEntry, Invoice } from '@/types';
 import { formatCurrency, formatDateTime } from '@/lib/utils';
 
 type SegmentFilter = 'ALL' | 'REPEAT' | 'FIRST_TIME' | 'HIGH_VALUE' | 'NO_ORDERS';
@@ -97,10 +101,18 @@ export function CustomersPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<CustomerDirectoryEntry | null>(null);
   const [form, setForm] = useState<CustomerFormState>(emptyCustomerForm);
+  const [purchasesCustomer, setPurchasesCustomer] = useState<CustomerDirectoryEntry | null>(null);
+  const [selectedPurchase, setSelectedPurchase] = useState<Invoice | null>(null);
 
   const { data: customers = [], isLoading } = useQuery({
     queryKey: ['customer-directory'],
     queryFn: listCustomerDirectory,
+  });
+
+  const purchasesQuery = useQuery({
+    queryKey: ['customer-purchases', purchasesCustomer?.id],
+    queryFn: () => getCustomerPurchases(purchasesCustomer!.id),
+    enabled: Boolean(purchasesCustomer?.id),
   });
 
   const saveMutation = useMutation({
@@ -449,14 +461,28 @@ export function CustomersPage() {
                         {customer.lastPurchaseAt ? formatDateTime(customer.lastPurchaseAt) : '—'}
                       </td>
                       <td className="p-3 text-right">
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          aria-label={`Edit ${customer.name}`}
-                          onClick={() => openEditDialog(customer)}
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </Button>
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-8 gap-1.5 text-xs"
+                            onClick={() => {
+                              setSelectedPurchase(null);
+                              setPurchasesCustomer(customer);
+                            }}
+                          >
+                            <ReceiptText className="h-3.5 w-3.5" />
+                            View Purchases
+                          </Button>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            aria-label={`Edit ${customer.name}`}
+                            onClick={() => openEditDialog(customer)}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -536,6 +562,179 @@ export function CustomersPage() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={purchasesCustomer !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPurchasesCustomer(null);
+            setSelectedPurchase(null);
+          }
+        }}
+      >
+        <DialogContent className="w-[calc(100%-2rem)] sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>
+              {selectedPurchase
+                ? `Purchase ${selectedPurchase.invoiceNumber}`
+                : `Purchases — ${purchasesCustomer?.name ?? ''}`}
+            </DialogTitle>
+            <DialogDescription>
+              {selectedPurchase
+                ? `Purchased on ${formatDateTime(selectedPurchase.createdAt)}`
+                : purchasesCustomer?.phone
+                  ? `Mobile: ${purchasesCustomer.phone}`
+                  : 'All bills linked to this customer. Click a purchase to view complete details.'}
+            </DialogDescription>
+          </DialogHeader>
+
+          {selectedPurchase ? (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setSelectedPurchase(null)}
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Back to Purchases
+                </Button>
+                <div className="flex items-center gap-2">
+                  <Badge variant={selectedPurchase.status === 'CANCELLED' ? 'destructive' : 'accent'}>
+                    {selectedPurchase.status}
+                  </Badge>
+                  {selectedPurchase.user?.name && (
+                    <span className="text-xs text-[var(--color-muted-foreground)]">
+                      Billed by: {selectedPurchase.user.name}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="overflow-x-auto rounded-lg border border-[var(--color-border)]">
+                <table className="w-full text-xs">
+                  <thead className="bg-[var(--color-muted)] text-left text-[10px] uppercase text-[var(--color-muted-foreground)]">
+                    <tr>
+                      <th className="p-2.5">Code</th>
+                      <th className="p-2.5">Item</th>
+                      <th className="p-2.5 text-right">Qty</th>
+                      <th className="p-2.5 text-right">Price</th>
+                      <th className="p-2.5 text-right">Disc</th>
+                      <th className="p-2.5 text-right">GST</th>
+                      <th className="p-2.5 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(selectedPurchase.items ?? []).map((item, index) => (
+                      <tr key={item.id ?? index} className="border-t border-[var(--color-border)]">
+                        <td className="p-2.5 font-mono text-[11px]">{item.itemCode}</td>
+                        <td className="p-2.5 font-medium">{item.itemName}</td>
+                        <td className="p-2.5 text-right">{item.quantity}</td>
+                        <td className="p-2.5 text-right">{formatCurrency(Number(item.unitPrice))}</td>
+                        <td className="p-2.5 text-right">{formatCurrency(Number(item.discount))}</td>
+                        <td className="p-2.5 text-right">{item.gstPercent}%</td>
+                        <td className="p-2.5 text-right font-semibold">
+                          {formatCurrency(Number(item.lineTotal))}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border border-[var(--color-border)] p-3 text-xs">
+                  <p className="mb-1.5 font-semibold text-[var(--color-muted-foreground)]">
+                    Payments
+                  </p>
+                  {(selectedPurchase.payments ?? []).length === 0 ? (
+                    <p className="text-[var(--color-muted-foreground)]">No payment records</p>
+                  ) : (
+                    <div className="space-y-1">
+                      {(selectedPurchase.payments ?? []).map((payment, idx) => (
+                        <div key={idx} className="flex justify-between">
+                          <span className="font-medium">{payment.mode}</span>
+                          <span>{formatCurrency(Number(payment.amount))}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {selectedPurchase.notes && (
+                    <p className="mt-2 border-t border-[var(--color-border)] pt-2 text-[var(--color-muted-foreground)]">
+                      Notes: {selectedPurchase.notes}
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-1 rounded-lg bg-[var(--color-muted)] p-3 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-[var(--color-muted-foreground)]">Subtotal</span>
+                    <span>{formatCurrency(Number(selectedPurchase.subtotal))}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[var(--color-muted-foreground)]">GST</span>
+                    <span>{formatCurrency(Number(selectedPurchase.gstAmount))}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[var(--color-muted-foreground)]">Bill Discount</span>
+                    <span>{formatCurrency(Number(selectedPurchase.discount))}</span>
+                  </div>
+                  <div className="flex justify-between border-t border-[var(--color-border)] pt-1.5 text-sm font-semibold">
+                    <span>Grand Total</span>
+                    <span className="text-[#1967d2]">
+                      {formatCurrency(Number(selectedPurchase.grandTotal))}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : purchasesQuery.isLoading ? (
+            <div className="py-8 text-center text-sm text-[var(--color-muted-foreground)]">
+              Loading purchases…
+            </div>
+          ) : (purchasesQuery.data?.purchases ?? []).length === 0 ? (
+            <div className="py-8 text-center text-sm text-[var(--color-muted-foreground)]">
+              No purchases recorded for this customer yet.
+            </div>
+          ) : (
+            <div className="max-h-[55vh] divide-y divide-[var(--color-border)] overflow-y-auto rounded-lg border border-[var(--color-border)]">
+              {(purchasesQuery.data?.purchases ?? []).map((purchase) => (
+                <button
+                  key={purchase.id}
+                  type="button"
+                  onClick={() => setSelectedPurchase(purchase)}
+                  className="flex w-full items-center justify-between gap-3 p-3 text-left transition-colors hover:bg-[var(--color-muted)]"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs font-semibold">
+                        {purchase.invoiceNumber}
+                      </span>
+                      <Badge
+                        variant={purchase.status === 'CANCELLED' ? 'destructive' : 'default'}
+                        className="text-[10px]"
+                      >
+                        {purchase.status}
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-[var(--color-muted-foreground)]">
+                      {formatDateTime(purchase.createdAt)} · {(purchase.items ?? []).length}{' '}
+                      {(purchase.items ?? []).length === 1 ? 'item' : 'items'}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="text-sm font-semibold">
+                      {formatCurrency(Number(purchase.grandTotal))}
+                    </span>
+                    <ChevronRight className="h-4 w-4 text-[var(--color-muted-foreground)]" />
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </div>

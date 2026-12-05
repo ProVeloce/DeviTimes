@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { desc, eq, ilike, or, sql } from 'drizzle-orm';
 import type { AppEnv } from '../types/env.js';
 import { createDb } from '../db/index.js';
-import { customers, invoices } from '../db/schema/index.js';
+import { customers, invoiceItems, invoices, payments, users } from '../db/schema/index.js';
 import { adminOnly, authMiddleware } from '../middleware/auth.js';
 import { newId } from '../utils/id.js';
 import { fail, ok } from '../utils/response.js';
@@ -82,6 +82,44 @@ customerRoutes.get('/directory', adminOnly, async (c) => {
   });
 
   return ok(c, directory);
+});
+
+customerRoutes.get('/:id/purchases', adminOnly, async (c) => {
+  const id = c.req.param('id');
+  const db = createDb(c.env.DATABASE_URL);
+  const [customer] = await db.select().from(customers).where(eq(customers.id, id)).limit(1);
+  if (!customer) {
+    return fail(c, 'Customer not found', 404);
+  }
+
+  const customerInvoices = await db
+    .select()
+    .from(invoices)
+    .where(eq(invoices.customerId, id))
+    .orderBy(desc(invoices.createdAt));
+
+  const purchases = await Promise.all(
+    customerInvoices.map(async (inv) => {
+      const [items, paymentRows, [billedBy]] = await Promise.all([
+        db.select().from(invoiceItems).where(eq(invoiceItems.invoiceId, inv.id)),
+        db.select().from(payments).where(eq(payments.invoiceId, inv.id)),
+        db
+          .select({ id: users.id, name: users.name })
+          .from(users)
+          .where(eq(users.id, inv.userId))
+          .limit(1),
+      ]);
+      return {
+        ...inv,
+        customer,
+        user: billedBy ?? null,
+        items,
+        payments: paymentRows,
+      };
+    })
+  );
+
+  return ok(c, { customer, purchases });
 });
 
 customerRoutes.post('/', async (c) => {
