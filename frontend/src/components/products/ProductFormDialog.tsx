@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createProduct, updateProduct } from '@/services/products.service';
 import { createCategory, listCategories } from '@/services/categories.service';
 import type { Product } from '@/types';
+import { useAuthStore } from '@/store/auth.store';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -23,25 +24,88 @@ interface Props {
   onSuccess: () => void;
 }
 
+const emptyProductForm = {
+  serialNo: '',
+  code: '',
+  name: '',
+  description: '',
+  categoryId: '',
+  brand: '',
+  purchasePrice: '',
+  sellingPrice: '',
+  stockQuantity: '0',
+  barcode: '',
+  gstPercent: '5',
+  hasVariants: false,
+};
+
+type ProductFormState = typeof emptyProductForm;
+
+function getProductDraftKey(userId?: string): string {
+  return `devi-draft:${userId ?? 'anonymous'}:add-product`;
+}
+
+function readProductDraft(userId?: string): { form: ProductFormState; newCategoryName: string } | null {
+  try {
+    const raw = window.localStorage.getItem(getProductDraftKey(userId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { form?: Partial<ProductFormState>; newCategoryName?: string };
+    return {
+      form: { ...emptyProductForm, ...(parsed.form ?? {}) },
+      newCategoryName: typeof parsed.newCategoryName === 'string' ? parsed.newCategoryName : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeProductDraft(
+  userId: string | undefined,
+  form: ProductFormState,
+  newCategoryName: string
+): void {
+  try {
+    window.localStorage.setItem(
+      getProductDraftKey(userId),
+      JSON.stringify({ form, newCategoryName })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function clearProductDraft(userId?: string): void {
+  try {
+    window.localStorage.removeItem(getProductDraftKey(userId));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function ProductFormDialog({ open, onOpenChange, product, onSuccess }: Props) {
   const qc = useQueryClient();
+  const userId = useAuthStore((s) => s.user?.id);
   const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
-  const [form, setForm] = useState({
-    serialNo: '',
-    code: '',
-    name: '',
-    description: '',
-    categoryId: '',
-    brand: '',
-    purchasePrice: '',
-    sellingPrice: '',
-    stockQuantity: '0',
-    barcode: '',
-    gstPercent: '5',
-    hasVariants: false,
-  });
+  const [form, setForm] = useState<ProductFormState>(emptyProductForm);
+
+  const updateForm = (updater: ProductFormState | ((prev: ProductFormState) => ProductFormState)) => {
+    setForm((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      if (!product) {
+        writeProductDraft(userId, next, newCategoryName);
+      }
+      return next;
+    });
+  };
+
+  const updateNewCategoryName = (value: string) => {
+    setNewCategoryName(value);
+    if (!product) {
+      writeProductDraft(userId, form, value);
+    }
+  };
 
   const {
     data: categories = [],
@@ -59,7 +123,11 @@ export function ProductFormDialog({ open, onOpenChange, product, onSuccess }: Pr
     mutationFn: (name: string) => createCategory(name),
     onSuccess: (cat) => {
       qc.invalidateQueries({ queryKey: ['categories'] });
-      setForm((f) => ({ ...f, categoryId: cat.id }));
+      setForm((prev) => {
+        const next = { ...prev, categoryId: cat.id };
+        if (!product) writeProductDraft(userId, next, '');
+        return next;
+      });
       setNewCategoryName('');
       toast(cat.syncStatus ? 'Saved on this device' : 'Category added', cat.name);
     },
@@ -83,25 +151,14 @@ export function ProductFormDialog({ open, onOpenChange, product, onSuccess }: Pr
         gstPercent: String(product.gstPercent),
         hasVariants: product.hasVariants,
       });
+      setNewCategoryName('');
     } else {
-      setForm({
-        serialNo: '',
-        code: '',
-        name: '',
-        description: '',
-        categoryId: '',
-        brand: '',
-        purchasePrice: '',
-        sellingPrice: '',
-        stockQuantity: '0',
-        barcode: '',
-        gstPercent: '5',
-        hasVariants: false,
-      });
+      const draft = readProductDraft(userId);
+      setForm(draft?.form ?? emptyProductForm);
+      setNewCategoryName(draft?.newCategoryName ?? '');
     }
-    setNewCategoryName('');
     setConfirmSaveOpen(false);
-  }, [product, open]);
+  }, [product, open, userId]);
 
   const buildPayload = () => ({
     serialNo: form.serialNo.trim() || null,
@@ -127,6 +184,7 @@ export function ProductFormDialog({ open, onOpenChange, product, onSuccess }: Pr
         toast(result ? 'Updated' : 'Saved on this device', result ? 'Product saved' : 'Will sync when online');
       } else {
         const result = await createProduct(payload);
+        clearProductDraft(userId);
         toast(result.syncStatus ? 'Saved on this device' : 'Created', result.syncStatus ? 'Will sync when online' : 'Product added');
       }
       setConfirmSaveOpen(false);
@@ -165,7 +223,7 @@ export function ProductFormDialog({ open, onOpenChange, product, onSuccess }: Pr
             <Input
               id="serialNo"
               value={form.serialNo}
-              onChange={(e) => setForm({ ...form, serialNo: e.target.value })}
+              onChange={(e) => updateForm({ ...form, serialNo: e.target.value })}
               placeholder="e.g. 101"
               className="font-mono"
             />
@@ -175,7 +233,7 @@ export function ProductFormDialog({ open, onOpenChange, product, onSuccess }: Pr
             <Input
               id="code"
               value={form.code}
-              onChange={(e) => setForm({ ...form, code: e.target.value })}
+              onChange={(e) => updateForm({ ...form, code: e.target.value })}
               required
             />
           </div>
@@ -184,7 +242,7 @@ export function ProductFormDialog({ open, onOpenChange, product, onSuccess }: Pr
             <Input
               id="name"
               value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              onChange={(e) => updateForm({ ...form, name: e.target.value })}
               required
             />
           </div>
@@ -194,7 +252,7 @@ export function ProductFormDialog({ open, onOpenChange, product, onSuccess }: Pr
               id="categoryId"
               className="flex h-9 w-full rounded-lg border border-[var(--color-input)] bg-white px-3 text-sm"
               value={form.categoryId}
-              onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
+              onChange={(e) => updateForm({ ...form, categoryId: e.target.value })}
               disabled={categoriesLoading}
             >
               <option value="">
@@ -223,7 +281,7 @@ export function ProductFormDialog({ open, onOpenChange, product, onSuccess }: Pr
               <Input
                 placeholder="New category name"
                 value={newCategoryName}
-                onChange={(e) => setNewCategoryName(e.target.value)}
+                onChange={(e) => updateNewCategoryName(e.target.value)}
                 className="h-8 text-sm"
               />
               <Button
@@ -242,7 +300,7 @@ export function ProductFormDialog({ open, onOpenChange, product, onSuccess }: Pr
             <Input
               id="brand"
               value={form.brand}
-              onChange={(e) => setForm({ ...form, brand: e.target.value })}
+              onChange={(e) => updateForm({ ...form, brand: e.target.value })}
             />
           </div>
           <div className="space-y-1">
@@ -252,7 +310,7 @@ export function ProductFormDialog({ open, onOpenChange, product, onSuccess }: Pr
               type="number"
               step="0.01"
               value={form.purchasePrice}
-              onChange={(e) => setForm({ ...form, purchasePrice: e.target.value })}
+              onChange={(e) => updateForm({ ...form, purchasePrice: e.target.value })}
               required
             />
           </div>
@@ -263,7 +321,7 @@ export function ProductFormDialog({ open, onOpenChange, product, onSuccess }: Pr
               type="number"
               step="0.01"
               value={form.sellingPrice}
-              onChange={(e) => setForm({ ...form, sellingPrice: e.target.value })}
+              onChange={(e) => updateForm({ ...form, sellingPrice: e.target.value })}
               required
             />
           </div>
@@ -273,7 +331,7 @@ export function ProductFormDialog({ open, onOpenChange, product, onSuccess }: Pr
               id="stockQuantity"
               type="number"
               value={form.stockQuantity}
-              onChange={(e) => setForm({ ...form, stockQuantity: e.target.value })}
+              onChange={(e) => updateForm({ ...form, stockQuantity: e.target.value })}
               disabled={form.hasVariants}
             />
           </div>
@@ -283,7 +341,7 @@ export function ProductFormDialog({ open, onOpenChange, product, onSuccess }: Pr
               id="gstPercent"
               type="number"
               value={form.gstPercent}
-              onChange={(e) => setForm({ ...form, gstPercent: e.target.value })}
+              onChange={(e) => updateForm({ ...form, gstPercent: e.target.value })}
             />
           </div>
           <div className="space-y-1 sm:col-span-2">
@@ -291,7 +349,7 @@ export function ProductFormDialog({ open, onOpenChange, product, onSuccess }: Pr
             <Input
               id="barcode"
               value={form.barcode}
-              onChange={(e) => setForm({ ...form, barcode: e.target.value })}
+              onChange={(e) => updateForm({ ...form, barcode: e.target.value })}
               className="font-mono"
             />
           </div>

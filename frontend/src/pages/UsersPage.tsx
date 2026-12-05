@@ -45,6 +45,51 @@ const emptyForm: UserForm = {
   password: '',
 };
 
+type UserDraft = Omit<UserForm, 'password'>;
+
+function getUserDraftKey(userId?: string): string {
+  return `devi-draft:${userId ?? 'anonymous'}:add-user`;
+}
+
+function readUserDraft(userId?: string): UserForm {
+  try {
+    const raw = window.localStorage.getItem(getUserDraftKey(userId));
+    if (!raw) return emptyForm;
+    const parsed = JSON.parse(raw) as Partial<UserDraft>;
+    return {
+      ...emptyForm,
+      name: typeof parsed.name === 'string' ? parsed.name : '',
+      email: typeof parsed.email === 'string' ? parsed.email : '',
+      role: parsed.role === 'ADMIN' || parsed.role === 'CASHIER' ? parsed.role : 'CASHIER',
+      isActive: typeof parsed.isActive === 'boolean' ? parsed.isActive : true,
+    };
+  } catch {
+    return emptyForm;
+  }
+}
+
+function writeUserDraft(userId: string | undefined, form: UserForm): void {
+  try {
+    const draft: UserDraft = {
+      name: form.name,
+      email: form.email,
+      role: form.role,
+      isActive: form.isActive,
+    };
+    window.localStorage.setItem(getUserDraftKey(userId), JSON.stringify(draft));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function clearUserDraft(userId?: string): void {
+  try {
+    window.localStorage.removeItem(getUserDraftKey(userId));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 function getErrorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
 }
@@ -81,6 +126,9 @@ export function UsersPage() {
         });
       }
       await queryClient.invalidateQueries({ queryKey: ['users'] });
+      if (!editingUser) {
+        clearUserDraft(currentUserId);
+      }
       toast('Saved', editingUser ? 'User details updated' : 'User created');
       setDialogOpen(false);
       setFormError(null);
@@ -114,9 +162,16 @@ export function UsersPage() {
     `${user.name} ${user.email}`.toLowerCase().includes(search.trim().toLowerCase()),
   );
 
+  const updateForm = (next: UserForm) => {
+    setForm(next);
+    if (!editingUser) {
+      writeUserDraft(currentUserId, next);
+    }
+  };
+
   const openNewUserDialog = () => {
     setEditingUser(null);
-    setForm(emptyForm);
+    setForm(readUserDraft(currentUserId));
     setFormError(null);
     setDialogOpen(true);
   };
@@ -302,7 +357,7 @@ export function UsersPage() {
                 maxLength={100}
                 autoComplete="name"
                 value={form.name}
-                onChange={(event) => setForm({ ...form, name: event.target.value })}
+                onChange={(event) => updateForm({ ...form, name: event.target.value })}
               />
             </div>
             <div className="space-y-1.5">
@@ -317,7 +372,7 @@ export function UsersPage() {
                 autoComplete="username"
                 placeholder="Email or username"
                 value={form.email}
-                onChange={(event) => setForm({ ...form, email: event.target.value })}
+                onChange={(event) => updateForm({ ...form, email: event.target.value })}
               />
             </div>
             <div className="space-y-1.5">
@@ -352,7 +407,7 @@ export function UsersPage() {
                   disabled={editingUser?.id === currentUserId}
                   onChange={(event) => {
                     const role = event.target.value;
-                    if (role === 'ADMIN' || role === 'CASHIER') setForm({ ...form, role });
+                    if (role === 'ADMIN' || role === 'CASHIER') updateForm({ ...form, role });
                   }}
                 >
                   <option value="CASHIER">Cashier</option>
@@ -367,7 +422,7 @@ export function UsersPage() {
                   value={form.isActive ? 'active' : 'inactive'}
                   disabled={editingUser?.id === currentUserId}
                   onChange={(event) =>
-                    setForm({ ...form, isActive: event.target.value === 'active' })
+                    updateForm({ ...form, isActive: event.target.value === 'active' })
                   }
                 >
                   <option value="active">Active</option>
