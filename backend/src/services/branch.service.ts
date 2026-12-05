@@ -282,6 +282,13 @@ export async function deleteBranch(db: Database, id: string) {
   const [existing] = await db.select().from(branches).where(eq(branches.id, id)).limit(1);
   if (!existing) throw new AppError('Branch not found', 404);
 
+  const [{ totalCount }] = await db
+    .select({ totalCount: sql<number>`count(*)::int` })
+    .from(branches);
+  if (totalCount <= 1) {
+    throw new AppError('At least one branch is required and cannot be deleted', 409);
+  }
+
   const [{ activeCount }] = await db
     .select({ activeCount: sql<number>`count(*)::int` })
     .from(branches)

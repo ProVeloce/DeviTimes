@@ -294,6 +294,12 @@ function ManageBranchesPanel() {
                             size="icon"
                             variant="ghost"
                             aria-label={`Delete ${branch.name}`}
+                            title={
+                              branches.length <= 1
+                                ? 'At least one branch is required'
+                                : `Delete ${branch.name}`
+                            }
+                            disabled={branches.length <= 1}
                             onClick={() => setBranchToDelete(branch)}
                           >
                             <Trash2 className="h-3.5 w-3.5 text-red-500" />

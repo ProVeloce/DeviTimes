@@ -93,8 +93,11 @@ export async function deleteBranch(id: string): Promise<{ id: string; deleted: b
     });
   } catch (error) {
     if (navigator.onLine && !(error instanceof TypeError)) throw error;
-    await queueMutation('DELETE', `/branches/${encodeURIComponent(id)}`);
     const cached = (await readCachedResponse<Branch[]>('/branches')) ?? [];
+    if (cached.length <= 1) {
+      throw new Error('At least one branch is required and cannot be deleted.');
+    }
+    await queueMutation('DELETE', `/branches/${encodeURIComponent(id)}`);
     await writeCachedResponse(
       '/branches',
       cached.filter((b) => b.id !== id)
