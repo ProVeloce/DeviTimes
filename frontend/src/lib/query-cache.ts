@@ -1,5 +1,5 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
-import { api } from '@/lib/api';
+import { api, runWithNetworkRefresh } from '@/lib/api';
 import { getMe } from '@/services/auth.service';
 import { listCategories } from '@/services/categories.service';
 import { listCustomerDirectory, searchCustomers } from '@/services/customers.service';
@@ -113,42 +113,42 @@ export function preloadAllAppData(
   const tasks: Array<Promise<unknown>> = [
     queryClient.fetchQuery({
       queryKey: ['settings'],
-      queryFn: () => api('/settings'),
+      queryFn: () => runWithNetworkRefresh(() => api('/settings')),
       staleTime: 0,
     }),
     queryClient.fetchQuery({
       queryKey: ['categories'],
-      queryFn: listCategories,
+      queryFn: () => runWithNetworkRefresh(listCategories),
       staleTime: 0,
     }),
     queryClient.fetchQuery({
       queryKey: ['pos-products', '', ''],
-      queryFn: () => searchProducts(),
+      queryFn: () => runWithNetworkRefresh(() => searchProducts()),
       staleTime: 0,
     }),
     queryClient.fetchQuery({
       queryKey: ['products', '', ''],
-      queryFn: () => searchProducts(),
+      queryFn: () => runWithNetworkRefresh(() => searchProducts()),
       staleTime: 0,
     }),
     queryClient.fetchQuery({
       queryKey: ['invoices', ''],
-      queryFn: () => listInvoices(),
+      queryFn: () => runWithNetworkRefresh(() => listInvoices()),
       staleTime: 0,
     }),
     queryClient.fetchQuery({
       queryKey: ['dashboard'],
-      queryFn: () => api('/dashboard/stats'),
+      queryFn: () => runWithNetworkRefresh(() => api('/dashboard/stats')),
       staleTime: 0,
     }),
     queryClient.fetchQuery({
       queryKey: ['auth', 'me'],
-      queryFn: getMe,
+      queryFn: () => runWithNetworkRefresh(getMe),
       staleTime: 0,
     }),
     queryClient.fetchQuery({
       queryKey: ['customers', ''],
-      queryFn: () => searchCustomers(),
+      queryFn: () => runWithNetworkRefresh(() => searchCustomers()),
       staleTime: 0,
     }),
   ];
@@ -157,22 +157,22 @@ export function preloadAllAppData(
     tasks.push(
       queryClient.fetchQuery({
         queryKey: ['customer-directory'],
-        queryFn: listCustomerDirectory,
+        queryFn: () => runWithNetworkRefresh(listCustomerDirectory),
         staleTime: 0,
       }),
       queryClient.fetchQuery({
         queryKey: ['stock-history'],
-        queryFn: () => listStockHistory({ limit: 50 }),
+        queryFn: () => runWithNetworkRefresh(() => listStockHistory({ limit: 50 })),
         staleTime: 0,
       }),
       queryClient.fetchQuery({
         queryKey: ['users'],
-        queryFn: listUsers,
+        queryFn: () => runWithNetworkRefresh(listUsers),
         staleTime: 0,
       }),
       queryClient.fetchQuery({
         queryKey: ['report-inventory'],
-        queryFn: () => api('/reports/inventory'),
+        queryFn: () => runWithNetworkRefresh(() => api('/reports/inventory')),
         staleTime: 0,
       })
     );

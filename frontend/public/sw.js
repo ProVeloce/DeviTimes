@@ -1,6 +1,7 @@
-const CACHE_NAME = 'devi-times-shell-v2';
+const CACHE_NAME = 'devi-times-shell-v3';
 
 self.addEventListener('install', (event) => {
+  self.skipWaiting();
   event.waitUntil(
     (async () => {
       const cache = await caches.open(CACHE_NAME);
@@ -8,8 +9,12 @@ self.addEventListener('install', (event) => {
       if (!response.ok) throw new Error('Could not cache the app shell.');
       await cache.put('/', response.clone());
       const html = await response.text();
-      const assets = [...html.matchAll(/(?:src|href)="([^"]+\.(?:js|css))"/g)].map((match) => match[1]);
-      await cache.addAll([...new Set(assets)]);
+      const assets = [...html.matchAll(/(?:src|href)="([^"]+\.(?:js|css|ico|png|svg|webmanifest))"/g)].map(
+        (match) => match[1]
+      );
+      await Promise.allSettled(
+        [...new Set(assets)].map((asset) => cache.add(asset))
+      );
     })()
   );
 });
@@ -41,25 +46,39 @@ self.addEventListener('fetch', (event) => {
   }
 
   event.respondWith(
-    fetch(request)
-      .then((response) => {
-        if (response.ok) {
-          const copy = response.clone();
-          void caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      })
-      .catch(async () => {
-        const cached = await caches.match(request);
-        if (cached) return cached;
-        if (request.mode === 'navigate') {
-          const appShell = await caches.match('/');
-          if (appShell) return appShell;
-        }
-        return new Response('This page is not available offline.', {
-          status: 503,
-          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-        });
-      })
+    (async () => {
+      const cache = await caches.open(CACHE_NAME);
+      const cached =
+        (await cache.match(request)) ??
+        (request.mode === 'navigate' ? await cache.match('/', { ignoreSearch: true }) : undefined);
+
+      const networkPromise = fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            void cache.put(request.mode === 'navigate' ? '/' : request, response.clone());
+          }
+          return response;
+        })
+        .catch(() => null);
+
+      if (cached) {
+        // Serve immediately from cache and refresh in background
+        event.waitUntil(networkPromise);
+        return cached;
+      }
+
+      const networkResponse = await networkPromise;
+      if (networkResponse) return networkResponse;
+
+      if (request.mode === 'navigate') {
+        const appShell = await cache.match('/', { ignoreSearch: true });
+        if (appShell) return appShell;
+      }
+
+      return new Response('This page is not available offline.', {
+        status: 503,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      });
+    })()
   );
 });

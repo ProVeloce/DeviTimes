@@ -123,7 +123,25 @@ export async function listInvoices(params?: { page?: number; search?: string }) 
   const q = new URLSearchParams();
   if (params?.page) q.set('page', String(params.page));
   if (params?.search) q.set('search', params.search);
-  const result = await api<{ data: Invoice[]; total: number }>(`/invoices?${q}`);
+
+  let result: { data: Invoice[]; total: number };
+  try {
+    result = await api<{ data: Invoice[]; total: number }>(`/invoices?${q}`);
+  } catch (error) {
+    if (navigator.onLine && !(error instanceof TypeError)) throw error;
+    const cached = await readCachedResponse<{ data: Invoice[]; total: number }>('/invoices?');
+    if (!cached) return { data: [], total: 0 };
+    const term = params?.search?.trim().toLowerCase() ?? '';
+    const filtered = term
+      ? cached.data.filter(
+          (inv) =>
+            inv.invoiceNumber.toLowerCase().includes(term) ||
+            (inv.customer?.name ?? '').toLowerCase().includes(term) ||
+            (inv.customer?.phone ?? '').toLowerCase().includes(term)
+        )
+      : cached.data;
+    return { data: filtered, total: filtered.length };
+  }
 
   if (!params?.page || params.page === 1) {
     const userId = useAuthStore.getState().user?.id;

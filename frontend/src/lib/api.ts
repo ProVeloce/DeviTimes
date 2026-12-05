@@ -30,6 +30,17 @@ function getToken(): string | null {
   return localStorage.getItem('devi_token');
 }
 
+let networkRefreshDepth = 0;
+
+export async function runWithNetworkRefresh<T>(fn: () => Promise<T>): Promise<T> {
+  networkRefreshDepth += 1;
+  try {
+    return await fn();
+  } finally {
+    networkRefreshDepth = Math.max(0, networkRefreshDepth - 1);
+  }
+}
+
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getToken();
   const headers: HeadersInit = {
@@ -40,7 +51,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
 
   const method = (options.method ?? 'GET').toUpperCase();
 
-  try {
+  async function fetchFromNetwork(): Promise<T> {
     const res = await fetch(`${API_BASE}${path}`, {
       ...options,
       headers,
@@ -93,6 +104,25 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     }
 
     throw new ApiError('Invalid API response format', res.status);
+  }
+
+  if (method === 'GET') {
+    if (networkRefreshDepth === 0) {
+      const cached = await readCachedResponse<T>(path).catch(() => null);
+      if (cached !== null) {
+        if (navigator.onLine) {
+          void fetchFromNetwork().catch(() => undefined);
+        }
+        return cached;
+      }
+    }
+    if (!navigator.onLine) {
+      throw new TypeError('Offline');
+    }
+  }
+
+  try {
+    return await fetchFromNetwork();
   } catch (error) {
     if (method === 'GET' && (!navigator.onLine || error instanceof TypeError)) {
       const cached = await readCachedResponse<T>(path);
