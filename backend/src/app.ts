@@ -1,3 +1,5 @@
+import { timingSafeEqual } from 'node:crypto';
+import { sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
@@ -6,7 +8,7 @@ import type { AppEnv } from './types/env.js';
 import { errorHandler } from './middleware/error.js';
 import { createDb } from './db/index.js';
 import { ensureDefaultSettings } from './services/settings.service.js';
-import { ok } from './utils/response.js';
+import { fail, ok } from './utils/response.js';
 
 import authRoutes from './routes/auth.routes.js';
 import productsRoutes from './routes/products.routes.js';
@@ -86,6 +88,26 @@ app.get('/api/health', (c) =>
   })
 );
 
+function isCronAuthorized(authorization: string | undefined, secret: string): boolean {
+  const expected = Buffer.from(`Bearer ${secret}`);
+  const provided = Buffer.from(authorization ?? '');
+  return expected.length === provided.length && timingSafeEqual(expected, provided);
+}
+
+app.get('/api/cron/keepalive', async (c) => {
+  const cronSecret = c.env?.CRON_SECRET?.trim();
+  if (cronSecret && !isCronAuthorized(c.req.header('authorization'), cronSecret)) {
+    return fail(c, 'Unauthorized', 401);
+  }
+
+  const db = createDb(c.env.DATABASE_URL);
+  await db.execute(sql`SELECT 1`);
+  return ok(c, {
+    status: 'active',
+    timestamp: new Date().toISOString(),
+  }, 'Database keep-alive succeeded');
+});
+
 app.route('/api/auth', authRoutes);
 app.route('/api/products', productsRoutes);
 app.route('/api/invoices', invoicesRoutes);
@@ -108,6 +130,7 @@ const databaseIndependentPaths = new Set([
   '/',
   '/health',
   '/api/health',
+  '/api/cron/keepalive',
   '/api/auth/test',
   '/api/auth/google/config',
   '/api/auth/google/email-verification/config',

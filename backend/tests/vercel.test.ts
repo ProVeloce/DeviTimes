@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { shouldWarmDb } from '../src/app.js';
+import coreApp, { shouldWarmDb } from '../src/app.js';
 
 delete process.env.DATABASE_URL;
 delete process.env.JWT_SECRET;
@@ -27,6 +27,12 @@ test('Vercel deploys the backend with the PostgreSQL client container', async ()
   assert.equal(config.services.backend.runtime, 'container');
   assert.equal(config.services.backend.entrypoint, 'Dockerfile');
   assert.equal(config.rewrites[0].destination.service, 'backend');
+  assert.ok(
+    config.crons.some(
+      (cron: { path: string; schedule: string }) =>
+        cron.path === '/api/cron/keepalive' && cron.schedule === '0 6 * * *'
+    )
+  );
   assert.match(dockerfile, /postgresql-client-18/);
   assert.match(dockerfile, /PG_DUMP_PATH=\/usr\/lib\/postgresql\/18\/bin\/pg_dump/);
 });
@@ -49,4 +55,16 @@ test('same-origin production requests receive matching CORS origin header', asyn
 
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('access-control-allow-origin'), 'https://devitimes.vercel.app');
+});
+
+test('database keep-alive endpoint skips settings warmup and enforces CRON_SECRET when set', async () => {
+  assert.equal(shouldWarmDb('GET', '/api/cron/keepalive'), false);
+
+  const response = await coreApp.request('/api/cron/keepalive', undefined, {
+    DATABASE_URL: '',
+    JWT_SECRET: '',
+    CRON_SECRET: 'test-cron-secret-1234',
+  });
+
+  assert.equal(response.status, 401);
 });

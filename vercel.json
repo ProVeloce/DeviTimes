@@ -38,6 +38,10 @@
   ],
   "crons": [
     {
+      "path": "/api/cron/keepalive",
+      "schedule": "0 6 * * *"
+    },
+    {
       "path": "/alerts/cron",
       "schedule": "0 9 * * *"
     }

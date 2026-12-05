@@ -14,6 +14,7 @@ export function readRuntimeEnv(): Env {
     MFA_ENCRYPTION_KEY: process.env.MFA_ENCRYPTION_KEY,
     SUPABASE_SSL_ROOT_CERT: process.env.SUPABASE_SSL_ROOT_CERT,
     PG_DUMP_PATH: process.env.PG_DUMP_PATH,
+    CRON_SECRET: process.env.CRON_SECRET,
   };
 }
 

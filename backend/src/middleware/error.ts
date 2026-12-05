@@ -31,10 +31,15 @@ export const errorHandler: ErrorHandler<AppEnv> = (err, c) => {
   }
 
   console.error(err);
+  const causeMessage =
+    err instanceof Error && err.cause instanceof Error && err.cause.message
+      ? `: ${err.cause.message.replace(/postgres(?:ql)?:\/\/[^\s]+/gi, '[redacted]')}`
+      : '';
+  const baseMessage = err instanceof Error ? err.message : 'Internal server error';
   return c.json(
     {
       success: false,
-      message: err instanceof Error ? err.message : 'Internal server error',
+      message: `${baseMessage}${causeMessage}`,
       data: null,
     },
     500

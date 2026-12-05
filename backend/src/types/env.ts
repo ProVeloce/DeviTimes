@@ -11,6 +11,7 @@ export type Env = {
   MFA_ENCRYPTION_KEY?: string;
   SUPABASE_SSL_ROOT_CERT?: string;
   PG_DUMP_PATH?: string;
+  CRON_SECRET?: string;
 };
 
 export type AppVariables = {
