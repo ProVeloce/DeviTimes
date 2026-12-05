@@ -17,6 +17,8 @@ import { AppError } from '../utils/response.js';
 import type { CreateInvoiceInput } from '../validators/invoice.js';
 
 export async function createInvoice(db: Database, userId: string, input: CreateInvoiceInput) {
+  const now = new Date();
+  const purchasedAt = input.createdAt ? new Date(input.createdAt) : now;
   const invoiceId = await db.transaction(async (tx) => {
     if (input.clientRequestId) {
       const [existing] = await tx
@@ -118,12 +120,11 @@ export async function createInvoice(db: Database, userId: string, input: CreateI
       }
       if (!customerId) {
         const cid = newId();
-        const now = new Date();
         await tx.insert(customers).values({
           id: cid,
           name: trimmedName || trimmedPhone || 'Walk-in Customer',
           phone: trimmedPhone || undefined,
-          createdAt: now,
+          createdAt: purchasedAt,
           updatedAt: now,
         });
         customerId = cid;
@@ -133,7 +134,6 @@ export async function createInvoice(db: Database, userId: string, input: CreateI
     const invoiceNumber =
       input.invoiceNumber?.trim() || (await generateInvoiceNumber(tx as unknown as Database));
     const createdInvoiceId = newId();
-    const now = new Date();
 
     await tx.insert(invoices).values({
       id: createdInvoiceId,
@@ -147,7 +147,7 @@ export async function createInvoice(db: Database, userId: string, input: CreateI
       status: 'COMPLETED',
       clientRequestId: input.clientRequestId,
       notes: input.notes,
-      createdAt: now,
+      createdAt: purchasedAt,
       updatedAt: now,
     });
 
@@ -176,7 +176,7 @@ export async function createInvoice(db: Database, userId: string, input: CreateI
         mode: p.mode,
         amount: p.amount,
         reference: p.reference,
-        createdAt: now,
+        createdAt: purchasedAt,
       });
     }
 
@@ -211,7 +211,7 @@ export async function createInvoice(db: Database, userId: string, input: CreateI
           newQty,
           reference: invoiceNumber,
           userId,
-          createdAt: now,
+          createdAt: purchasedAt,
         });
       } else if (item.productId) {
         const [product] = await tx.select().from(products).where(eq(products.id, item.productId)).limit(1);
@@ -238,7 +238,7 @@ export async function createInvoice(db: Database, userId: string, input: CreateI
           newQty,
           reference: invoiceNumber,
           userId,
-          createdAt: now,
+          createdAt: purchasedAt,
         });
       }
     }

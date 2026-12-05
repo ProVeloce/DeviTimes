@@ -52,9 +52,11 @@ export async function createInvoice(
   options?: { catalogProducts?: Product[]; localInvoice?: Invoice }
 ) {
   const requestId = payload.clientRequestId ?? crypto.randomUUID();
+  const createdAt =
+    payload.createdAt ?? options?.localInvoice?.createdAt ?? new Date().toISOString();
   const invoiceNumber =
-    payload.invoiceNumber ?? options?.localInvoice?.invoiceNumber ?? generateClientInvoiceNumber();
-  const requestPayload = { ...payload, clientRequestId: requestId, invoiceNumber };
+    payload.invoiceNumber ?? options?.localInvoice?.invoiceNumber ?? generateClientInvoiceNumber(new Date(createdAt));
+  const requestPayload = { ...payload, clientRequestId: requestId, invoiceNumber, createdAt };
 
   // Validate against in-memory or local cached catalogue first so saving is instant
   let catalog: { data: Product[] } | null = options?.catalogProducts
@@ -101,8 +103,8 @@ export async function createInvoice(
   // Save locally first (IndexedDB mutation queue + cached invoice list)
   const queued = await queueMutation('POST', '/invoices', requestPayload, { deferSync: true });
   const offlineInvoice: Invoice = options?.localInvoice
-    ? { ...options.localInvoice, id: `offline-${queued.id}`, clientRequestId: requestId }
-    : buildLocalInvoice(requestPayload, queued.id, queued.createdAt);
+    ? { ...options.localInvoice, id: `offline-${queued.id}`, clientRequestId: requestId, createdAt }
+    : buildLocalInvoice(requestPayload, queued.id, createdAt);
 
   const cached = await readCachedResponse<{ data: Invoice[]; total: number }>('/invoices?');
   const existing = cached?.data ?? [];

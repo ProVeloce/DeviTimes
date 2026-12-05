@@ -11,6 +11,7 @@ export interface InvoicePaymentInput {
 export interface CreateInvoicePayload {
   clientRequestId?: string;
   invoiceNumber?: string;
+  createdAt?: string;
   customerId?: string;
   customerName?: string;
   customerPhone?: string;

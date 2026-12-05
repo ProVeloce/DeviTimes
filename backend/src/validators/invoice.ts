@@ -30,6 +30,7 @@ export const createInvoiceSchema = z
   .object({
     clientRequestId: z.string().uuid().optional(),
     invoiceNumber: z.string().trim().min(1).max(64).optional(),
+    createdAt: z.string().datetime({ offset: true }).optional(),
     customerId: optionalId,
     customerName: z.string().trim().min(1).optional(),
     customerPhone: z.string().trim().optional(),

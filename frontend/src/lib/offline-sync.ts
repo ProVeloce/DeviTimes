@@ -286,7 +286,15 @@ async function performSync(): Promise<number> {
       };
 
       if (mutation.method !== 'DELETE' && mutation.body !== undefined) {
-        request.body = JSON.stringify(mutation.body);
+        const bodyToSend =
+          mutation.method === 'POST' &&
+          mutation.path === '/invoices' &&
+          mutation.body &&
+          typeof mutation.body === 'object' &&
+          !('createdAt' in mutation.body)
+            ? { ...(mutation.body as Record<string, unknown>), createdAt: mutation.createdAt }
+            : mutation.body;
+        request.body = JSON.stringify(bodyToSend);
       }
 
       const response = await fetch(`${API_BASE}${mutation.path}`, request);
