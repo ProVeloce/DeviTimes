@@ -17,170 +17,233 @@ import { AppError } from '../utils/response.js';
 import type { CreateInvoiceInput } from '../validators/invoice.js';
 
 export async function createInvoice(db: Database, userId: string, input: CreateInvoiceInput) {
-  if (input.clientRequestId) {
-    const [existing] = await db
-      .select({ id: invoices.id })
-      .from(invoices)
-      .where(and(eq(invoices.clientRequestId, input.clientRequestId), eq(invoices.userId, userId)))
-      .limit(1);
-    if (existing) return getInvoice(db, existing.id);
-  }
-
-  let customerId = input.customerId ?? null;
-
-  if (!customerId && (input.customerName || input.customerPhone)) {
-    const trimmedPhone = input.customerPhone?.trim();
-    const trimmedName = input.customerName?.trim();
-    if (trimmedPhone) {
-      const [existingCustomer] = await db
-        .select({ id: customers.id })
-        .from(customers)
-        .where(eq(customers.phone, trimmedPhone))
+  const invoiceId = await db.transaction(async (tx) => {
+    if (input.clientRequestId) {
+      const [existing] = await tx
+        .select({ id: invoices.id })
+        .from(invoices)
+        .where(and(eq(invoices.clientRequestId, input.clientRequestId), eq(invoices.userId, userId)))
         .limit(1);
-      if (existingCustomer) {
-        customerId = existingCustomer.id;
+      if (existing) return existing.id;
+    }
+
+    const lineItems = input.items.map((item) => {
+      const discount = item.discount ?? 0;
+      const gstPercent = item.gstPercent ?? 5;
+      const { gstAmount, lineTotal } = calcLineTotal(
+        item.quantity,
+        item.unitPrice,
+        discount,
+        gstPercent
+      );
+      return { ...item, discount, gstPercent, gstAmount, lineTotal };
+    });
+
+    const subtotal = roundMoney(lineItems.reduce((s, i) => s + i.lineTotal - i.gstAmount, 0));
+    const gstAmount = roundMoney(lineItems.reduce((s, i) => s + i.gstAmount, 0));
+    const billDiscount = input.discount ?? 0;
+    const grandTotal = roundMoney(subtotal + gstAmount - billDiscount);
+
+    const paymentTotal = roundMoney(input.payments.reduce((s, p) => s + p.amount, 0));
+    if (Math.abs(paymentTotal - grandTotal) > 0.01) {
+      throw new AppError(
+        `Payment total (${paymentTotal}) must equal grand total (${grandTotal})`,
+        400
+      );
+    }
+
+    // Validate stock availability before inserting the invoice or customer
+    const requestedVariantQty = new Map<string, { qty: number; name: string }>();
+    const requestedProductQty = new Map<string, { qty: number; name: string }>();
+    for (const item of lineItems) {
+      if (item.variantId) {
+        const prev = requestedVariantQty.get(item.variantId);
+        requestedVariantQty.set(item.variantId, {
+          qty: (prev?.qty ?? 0) + item.quantity,
+          name: item.itemName,
+        });
+      } else if (item.productId) {
+        const prev = requestedProductQty.get(item.productId);
+        requestedProductQty.set(item.productId, {
+          qty: (prev?.qty ?? 0) + item.quantity,
+          name: item.itemName,
+        });
       }
     }
-    if (!customerId) {
-      const cid = newId();
-      const now = new Date();
-      await db.insert(customers).values({
-        id: cid,
-        name: trimmedName || trimmedPhone || 'Walk-in Customer',
-        phone: trimmedPhone || undefined,
-        createdAt: now,
-        updatedAt: now,
-      });
-      customerId = cid;
-    }
-  }
 
-  const lineItems = input.items.map((item) => {
-    const discount = item.discount ?? 0;
-    const gstPercent = item.gstPercent ?? 5;
-    const { gstAmount, lineTotal } = calcLineTotal(
-      item.quantity,
-      item.unitPrice,
-      discount,
-      gstPercent
-    );
-    return { ...item, discount, gstPercent, gstAmount, lineTotal };
-  });
-
-  const subtotal = roundMoney(lineItems.reduce((s, i) => s + i.lineTotal - i.gstAmount, 0));
-  const gstAmount = roundMoney(lineItems.reduce((s, i) => s + i.gstAmount, 0));
-  const billDiscount = input.discount ?? 0;
-  const grandTotal = roundMoney(subtotal + gstAmount - billDiscount);
-
-  const paymentTotal = roundMoney(input.payments.reduce((s, p) => s + p.amount, 0));
-  if (Math.abs(paymentTotal - grandTotal) > 0.01) {
-    throw new AppError(
-      `Payment total (${paymentTotal}) must equal grand total (${grandTotal})`,
-      400
-    );
-  }
-
-  const invoiceNumber = await generateInvoiceNumber(db);
-  const invoiceId = newId();
-  const now = new Date();
-
-  await db.insert(invoices).values({
-    id: invoiceId,
-    invoiceNumber,
-    customerId,
-    userId,
-    subtotal,
-    discount: billDiscount,
-    gstAmount,
-    grandTotal,
-    status: 'COMPLETED',
-    clientRequestId: input.clientRequestId,
-    notes: input.notes,
-    createdAt: now,
-    updatedAt: now,
-  });
-
-  for (const item of lineItems) {
-    await db.insert(invoiceItems).values({
-      id: newId(),
-      invoiceId,
-      productId: item.productId ?? null,
-      variantId: item.variantId ?? null,
-      itemCode: item.itemCode,
-      itemName: item.itemName,
-      description: item.description,
-      quantity: item.quantity,
-      unitPrice: item.unitPrice,
-      discount: item.discount,
-      gstPercent: item.gstPercent,
-      gstAmount: item.gstAmount,
-      lineTotal: item.lineTotal,
-    });
-  }
-
-  for (const p of input.payments) {
-    await db.insert(payments).values({
-      id: newId(),
-      invoiceId,
-      mode: p.mode,
-      amount: p.amount,
-      reference: p.reference,
-      createdAt: now,
-    });
-  }
-
-  for (const item of lineItems) {
-    if (item.variantId) {
-      const [variant] = await db
+    for (const [variantId, req] of requestedVariantQty) {
+      const [variant] = await tx
         .select()
         .from(productVariants)
-        .where(eq(productVariants.id, item.variantId))
+        .where(eq(productVariants.id, variantId))
         .limit(1);
       if (!variant) continue;
-      const newQty = variant.stockQuantity - item.quantity;
-      if (newQty < 0) throw new AppError(`Insufficient stock for ${item.itemName}`, 400);
+      if (variant.stockQuantity < req.qty) {
+        throw new AppError(
+          `Insufficient stock for ${req.name} (Available: ${variant.stockQuantity})`,
+          400
+        );
+      }
+    }
 
-      await db
-        .update(productVariants)
-        .set({ stockQuantity: newQty, updatedAt: now })
-        .where(eq(productVariants.id, item.variantId));
-
-      await db.insert(stockHistory).values({
-        id: newId(),
-        variantId: item.variantId,
-        productId: item.productId ?? variant.productId,
-        type: 'SALE',
-        quantity: -item.quantity,
-        previousQty: variant.stockQuantity,
-        newQty,
-        reference: invoiceNumber,
-        userId,
-        createdAt: now,
-      });
-    } else if (item.productId) {
-      const [product] = await db.select().from(products).where(eq(products.id, item.productId)).limit(1);
+    for (const [productId, req] of requestedProductQty) {
+      const [product] = await tx
+        .select()
+        .from(products)
+        .where(eq(products.id, productId))
+        .limit(1);
       if (!product || product.hasVariants) continue;
-      const newQty = product.stockQuantity - item.quantity;
-      if (newQty < 0) throw new AppError(`Insufficient stock for ${item.itemName}`, 400);
+      if (product.stockQuantity < req.qty) {
+        throw new AppError(
+          `Insufficient stock for ${req.name} (Available: ${product.stockQuantity})`,
+          400
+        );
+      }
+    }
 
-      await db
-        .update(products)
-        .set({ stockQuantity: newQty, updatedAt: now })
-        .where(eq(products.id, item.productId));
+    let customerId = input.customerId ?? null;
 
-      await db.insert(stockHistory).values({
+    if (!customerId && (input.customerName || input.customerPhone)) {
+      const trimmedPhone = input.customerPhone?.trim();
+      const trimmedName = input.customerName?.trim();
+      if (trimmedPhone) {
+        const [existingCustomer] = await tx
+          .select({ id: customers.id })
+          .from(customers)
+          .where(eq(customers.phone, trimmedPhone))
+          .limit(1);
+        if (existingCustomer) {
+          customerId = existingCustomer.id;
+        }
+      }
+      if (!customerId) {
+        const cid = newId();
+        const now = new Date();
+        await tx.insert(customers).values({
+          id: cid,
+          name: trimmedName || trimmedPhone || 'Walk-in Customer',
+          phone: trimmedPhone || undefined,
+          createdAt: now,
+          updatedAt: now,
+        });
+        customerId = cid;
+      }
+    }
+
+    const invoiceNumber = await generateInvoiceNumber(tx as unknown as Database);
+    const createdInvoiceId = newId();
+    const now = new Date();
+
+    await tx.insert(invoices).values({
+      id: createdInvoiceId,
+      invoiceNumber,
+      customerId,
+      userId,
+      subtotal,
+      discount: billDiscount,
+      gstAmount,
+      grandTotal,
+      status: 'COMPLETED',
+      clientRequestId: input.clientRequestId,
+      notes: input.notes,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    for (const item of lineItems) {
+      await tx.insert(invoiceItems).values({
         id: newId(),
-        productId: item.productId,
-        type: 'SALE',
-        quantity: -item.quantity,
-        previousQty: product.stockQuantity,
-        newQty,
-        reference: invoiceNumber,
-        userId,
+        invoiceId: createdInvoiceId,
+        productId: item.productId ?? null,
+        variantId: item.variantId ?? null,
+        itemCode: item.itemCode,
+        itemName: item.itemName,
+        description: item.description,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        discount: item.discount,
+        gstPercent: item.gstPercent,
+        gstAmount: item.gstAmount,
+        lineTotal: item.lineTotal,
+      });
+    }
+
+    for (const p of input.payments) {
+      await tx.insert(payments).values({
+        id: newId(),
+        invoiceId: createdInvoiceId,
+        mode: p.mode,
+        amount: p.amount,
+        reference: p.reference,
         createdAt: now,
       });
     }
-  }
+
+    for (const item of lineItems) {
+      if (item.variantId) {
+        const [variant] = await tx
+          .select()
+          .from(productVariants)
+          .where(eq(productVariants.id, item.variantId))
+          .limit(1);
+        if (!variant) continue;
+        const newQty = variant.stockQuantity - item.quantity;
+        if (newQty < 0) {
+          throw new AppError(
+            `Insufficient stock for ${item.itemName} (Available: ${variant.stockQuantity})`,
+            400
+          );
+        }
+
+        await tx
+          .update(productVariants)
+          .set({ stockQuantity: newQty, updatedAt: now })
+          .where(eq(productVariants.id, item.variantId));
+
+        await tx.insert(stockHistory).values({
+          id: newId(),
+          variantId: item.variantId,
+          productId: item.productId ?? variant.productId,
+          type: 'SALE',
+          quantity: -item.quantity,
+          previousQty: variant.stockQuantity,
+          newQty,
+          reference: invoiceNumber,
+          userId,
+          createdAt: now,
+        });
+      } else if (item.productId) {
+        const [product] = await tx.select().from(products).where(eq(products.id, item.productId)).limit(1);
+        if (!product || product.hasVariants) continue;
+        const newQty = product.stockQuantity - item.quantity;
+        if (newQty < 0) {
+          throw new AppError(
+            `Insufficient stock for ${item.itemName} (Available: ${product.stockQuantity})`,
+            400
+          );
+        }
+
+        await tx
+          .update(products)
+          .set({ stockQuantity: newQty, updatedAt: now })
+          .where(eq(products.id, item.productId));
+
+        await tx.insert(stockHistory).values({
+          id: newId(),
+          productId: item.productId,
+          type: 'SALE',
+          quantity: -item.quantity,
+          previousQty: product.stockQuantity,
+          newQty,
+          reference: invoiceNumber,
+          userId,
+          createdAt: now,
+        });
+      }
+    }
+
+    return createdInvoiceId;
+  });
 
   return getInvoice(db, invoiceId);
 }

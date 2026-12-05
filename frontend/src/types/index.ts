@@ -54,6 +54,7 @@ export interface CartLine {
   itemCode: string;
   itemName: string;
   description?: string;
+  availableStock?: number;
   quantity: number;
   unitPrice: number;
   discount: number;

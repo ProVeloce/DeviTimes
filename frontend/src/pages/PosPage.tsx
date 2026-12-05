@@ -53,6 +53,7 @@ function addProductToCart(product: Product, variant?: ProductVariant | null) {
       variantId: variant.id,
       itemCode: variant.sku,
       itemName: `${product.name} (${[variant.color, variant.size].filter(Boolean).join(' / ')})`,
+      availableStock: variant.stockQuantity,
       quantity: 1,
       unitPrice: Number(variant.sellingPrice),
       discount: 0,
@@ -64,6 +65,7 @@ function addProductToCart(product: Product, variant?: ProductVariant | null) {
       itemCode: product.code,
       itemName: product.name,
       description: product.description,
+      availableStock: product.stockQuantity,
       quantity: 1,
       unitPrice: Number(product.sellingPrice),
       discount: 0,
@@ -209,6 +211,25 @@ export function PosPage() {
     }
   }, []);
 
+  const products = productsData?.data ?? [];
+
+  const getLineAvailableStock = useCallback(
+    (line: (typeof lines)[number]): number | undefined => {
+      const product = line.productId
+        ? products.find((p) => p.id === line.productId)
+        : undefined;
+      if (product) {
+        if (line.variantId) {
+          const variant = product.variants?.find((v) => v.id === line.variantId);
+          if (variant) return variant.stockQuantity;
+        }
+        return product.stockQuantity;
+      }
+      return line.availableStock;
+    },
+    [products]
+  );
+
   const handleSave = useCallback(async (andPrint = false, fullInvoice = false) => {
     if (lines.length === 0) {
       toast('Empty bill', 'Add items before saving', 'error');
@@ -220,6 +241,18 @@ export function PosPage() {
     if (validationError) {
       toast('Cannot save bill', validationError, 'error');
       return;
+    }
+
+    for (const line of lines) {
+      const available = getLineAvailableStock(line);
+      if (available !== undefined && line.quantity > available) {
+        toast(
+          'Insufficient stock',
+          `Only ${available} in stock for ${line.itemName} (requested ${line.quantity})`,
+          'error'
+        );
+        return;
+      }
     }
 
     const payload = buildCreateInvoicePayload(lines, {
@@ -274,6 +307,10 @@ export function PosPage() {
       setMixedUpi('');
       void queryClient.invalidateQueries({ queryKey: ['customers'] });
       void queryClient.invalidateQueries({ queryKey: ['customer-directory'] });
+      void queryClient.invalidateQueries({ queryKey: ['pos-products'] });
+      void queryClient.invalidateQueries({ queryKey: ['products'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['invoices'] });
       barcodeRef.current?.focus();
     } catch (err) {
       printWindow?.close();
@@ -287,7 +324,7 @@ export function PosPage() {
     } finally {
       setSaving(false);
     }
-  }, [lines, billDiscount, customerId, customerName, customerPhone, paymentMode, mixedCash, mixedUpi, totals.grandTotal, settings, clearBill, queryClient]);
+  }, [lines, billDiscount, customerId, customerName, customerPhone, paymentMode, mixedCash, mixedUpi, totals.grandTotal, settings, clearBill, queryClient, getLineAvailableStock]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -314,8 +351,6 @@ export function PosPage() {
   useEffect(() => {
     barcodeRef.current?.focus();
   }, []);
-
-  const products = productsData?.data ?? [];
 
   return (
     <div className="flex min-h-[calc(100dvh-7rem)] flex-col gap-4">
@@ -513,6 +548,7 @@ export function PosPage() {
                     <th className="w-8 p-2">#</th>
                     <th className="p-2">Code</th>
                     <th className="p-2">Item</th>
+                    <th className="w-24 p-2 text-center">Available Stock</th>
                     <th className="w-16 p-2">Qty</th>
                     <th className="w-20 p-2">Price</th>
                     <th className="w-16 p-2">Disc</th>
@@ -524,16 +560,37 @@ export function PosPage() {
                 <tbody>
                   {lines.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="p-8 text-center text-[var(--color-muted-foreground)]">
+                      <td colSpan={10} className="p-8 text-center text-[var(--color-muted-foreground)]">
                         Scan barcode or select product to begin billing
                       </td>
                     </tr>
                   ) : (
-                    lines.map((line, idx) => (
+                    lines.map((line, idx) => {
+                      const availableStock = getLineAvailableStock(line);
+                      const isOverStock =
+                        availableStock !== undefined && line.quantity > availableStock;
+                      return (
                       <tr key={line.id} className="border-t border-[var(--color-border)]">
                         <td className="p-2">{idx + 1}</td>
                         <td className="p-2 font-mono text-[10px]">{line.itemCode}</td>
                         <td className="max-w-[140px] truncate p-2 font-medium">{line.itemName}</td>
+                        <td className="p-2 text-center">
+                          {availableStock === undefined ? (
+                            <span className="text-[var(--color-muted-foreground)]">—</span>
+                          ) : (
+                            <span
+                              className={`inline-flex rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold ${
+                                availableStock <= 0 || isOverStock
+                                  ? 'bg-red-500/10 text-red-600'
+                                  : availableStock <= 5
+                                    ? 'bg-amber-500/10 text-amber-700'
+                                    : 'bg-emerald-500/10 text-emerald-700'
+                              }`}
+                            >
+                              {availableStock}
+                            </span>
+                          )}
+                        </td>
                         <td className="p-2">
                           <div className="flex items-center gap-0.5">
                             <button
@@ -596,7 +653,8 @@ export function PosPage() {
                           </button>
                         </td>
                       </tr>
-                    ))
+                      );
+                    })
                   )}
                 </tbody>
               </table>
