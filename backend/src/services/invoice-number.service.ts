@@ -1,23 +1,16 @@
-import { desc, like } from 'drizzle-orm';
 import type { Database } from '../db/index.js';
-import { invoices } from '../db/schema/index.js';
 
-export async function generateInvoiceNumber(db: Database): Promise<string> {
-  const today = new Date();
-  const prefix = `DEVI${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}`;
+export async function generateInvoiceNumber(_db?: Database): Promise<string> {
+  const now = new Date();
+  const micro = Number((process.hrtime.bigint() / 1000n) % 1000n);
+  const yyyy = String(now.getFullYear());
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const hh = String(now.getHours()).padStart(2, '0');
+  const min = String(now.getMinutes()).padStart(2, '0');
+  const ss = String(now.getSeconds()).padStart(2, '0');
+  const ms = String(now.getMilliseconds()).padStart(3, '0');
+  const us = String(micro).padStart(3, '0');
 
-  const last = await db
-    .select({ invoiceNumber: invoices.invoiceNumber })
-    .from(invoices)
-    .where(like(invoices.invoiceNumber, `${prefix}%`))
-    .orderBy(desc(invoices.invoiceNumber))
-    .limit(1);
-
-  let seq = 1;
-  if (last[0]?.invoiceNumber) {
-    const tail = parseInt(last[0].invoiceNumber.slice(prefix.length), 10);
-    if (!Number.isNaN(tail)) seq = tail + 1;
-  }
-
-  return `${prefix}${String(seq).padStart(4, '0')}`;
+  return `DEVI${yyyy}${mm}${dd}${hh}${min}${ss}${ms}${us}`;
 }

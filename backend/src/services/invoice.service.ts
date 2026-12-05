@@ -130,7 +130,8 @@ export async function createInvoice(db: Database, userId: string, input: CreateI
       }
     }
 
-    const invoiceNumber = await generateInvoiceNumber(tx as unknown as Database);
+    const invoiceNumber =
+      input.invoiceNumber?.trim() || (await generateInvoiceNumber(tx as unknown as Database));
     const createdInvoiceId = newId();
     const now = new Date();
 

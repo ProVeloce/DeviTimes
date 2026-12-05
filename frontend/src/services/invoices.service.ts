@@ -12,14 +12,54 @@ import { calcLineTotal } from '@/lib/pos-calculations';
 import { searchProducts } from '@/services/products.service';
 import { useAuthStore } from '@/store/auth.store';
 import type { CreateInvoicePayload } from '@/lib/invoice-payload';
+import { generateClientInvoiceNumber } from '@/lib/invoice-payload';
 import type { Invoice, Product } from '@/types';
 
-export async function createInvoice(payload: CreateInvoicePayload) {
+export function buildLocalInvoice(
+  payload: CreateInvoicePayload,
+  mutationId: string,
+  createdAt = new Date().toISOString()
+): Invoice {
   const requestId = payload.clientRequestId ?? crypto.randomUUID();
-  const requestPayload = { ...payload, clientRequestId: requestId };
+  const invoiceNumber = payload.invoiceNumber ?? generateClientInvoiceNumber(new Date(createdAt));
+  const items = payload.items.map((item) => {
+    const totals = calcLineTotal(item.quantity, item.unitPrice, item.discount, item.gstPercent);
+    return { ...item, ...totals };
+  });
+  const subtotal = items.reduce((sum, item) => sum + item.lineSubtotal, 0);
+  const gstAmount = items.reduce((sum, item) => sum + item.gstAmount, 0);
+  const discount = Number(payload.discount) || 0;
+  return {
+    id: `offline-${mutationId}`,
+    clientRequestId: requestId,
+    invoiceNumber,
+    subtotal,
+    discount,
+    gstAmount,
+    grandTotal: Math.round((subtotal + gstAmount - discount) * 100) / 100,
+    status: 'SYNC_PENDING',
+    createdAt,
+    customer: payload.customerName
+      ? { name: payload.customerName, phone: payload.customerPhone }
+      : null,
+    payments: payload.payments,
+    items,
+  };
+}
 
-  // Validate against local cached catalogue first so saving is instant
-  let catalog: { data: Product[] } | null = await readCachedResponse<{ data: Product[] }>('/products');
+export async function createInvoice(
+  payload: CreateInvoicePayload,
+  options?: { catalogProducts?: Product[]; localInvoice?: Invoice }
+) {
+  const requestId = payload.clientRequestId ?? crypto.randomUUID();
+  const invoiceNumber =
+    payload.invoiceNumber ?? options?.localInvoice?.invoiceNumber ?? generateClientInvoiceNumber();
+  const requestPayload = { ...payload, clientRequestId: requestId, invoiceNumber };
+
+  // Validate against in-memory or local cached catalogue first so saving is instant
+  let catalog: { data: Product[] } | null = options?.catalogProducts
+    ? { data: options.catalogProducts }
+    : await readCachedResponse<{ data: Product[] }>('/products');
   if (!catalog) {
     try {
       catalog = await searchProducts();
@@ -60,29 +100,9 @@ export async function createInvoice(payload: CreateInvoicePayload) {
 
   // Save locally first (IndexedDB mutation queue + cached invoice list)
   const queued = await queueMutation('POST', '/invoices', requestPayload, { deferSync: true });
-  const items = requestPayload.items.map((item) => {
-    const totals = calcLineTotal(item.quantity, item.unitPrice, item.discount, item.gstPercent);
-    return { ...item, ...totals };
-  });
-  const subtotal = items.reduce((sum, item) => sum + item.lineSubtotal, 0);
-  const gstAmount = items.reduce((sum, item) => sum + item.gstAmount, 0);
-  const discount = Number(requestPayload.discount) || 0;
-  const offlineInvoice: Invoice = {
-    id: `offline-${queued.id}`,
-    clientRequestId: requestId,
-    invoiceNumber: `OFFLINE-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${requestId.slice(0, 8)}`,
-    subtotal,
-    discount,
-    gstAmount,
-    grandTotal: Math.round((subtotal + gstAmount - discount) * 100) / 100,
-    status: 'SYNC_PENDING',
-    createdAt: queued.createdAt,
-    customer: requestPayload.customerName
-      ? { name: requestPayload.customerName, phone: requestPayload.customerPhone }
-      : null,
-    payments: requestPayload.payments,
-    items,
-  };
+  const offlineInvoice: Invoice = options?.localInvoice
+    ? { ...options.localInvoice, id: `offline-${queued.id}`, clientRequestId: requestId }
+    : buildLocalInvoice(requestPayload, queued.id, queued.createdAt);
 
   const cached = await readCachedResponse<{ data: Invoice[]; total: number }>('/invoices?');
   const existing = cached?.data ?? [];

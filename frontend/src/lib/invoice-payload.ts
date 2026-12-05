@@ -10,6 +10,7 @@ export interface InvoicePaymentInput {
 
 export interface CreateInvoicePayload {
   clientRequestId?: string;
+  invoiceNumber?: string;
   customerId?: string;
   customerName?: string;
   customerPhone?: string;
@@ -153,4 +154,19 @@ export function buildCreateInvoicePayload(
   if (phone) payload.customerPhone = phone;
 
   return payload;
+}
+
+export function generateClientInvoiceNumber(now = new Date()): string {
+  const perfNow = typeof performance !== 'undefined' ? performance.now() : 0;
+  const micro = Math.floor((perfNow % 1) * 1000);
+  const yyyy = String(now.getFullYear());
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const hh = String(now.getHours()).padStart(2, '0');
+  const min = String(now.getMinutes()).padStart(2, '0');
+  const ss = String(now.getSeconds()).padStart(2, '0');
+  const ms = String(now.getMilliseconds()).padStart(3, '0');
+  const us = String(micro).padStart(3, '0');
+
+  return `DEVI${yyyy}${mm}${dd}${hh}${min}${ss}${ms}${us}`;
 }

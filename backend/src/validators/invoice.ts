@@ -29,6 +29,7 @@ const paymentSchema = z.object({
 export const createInvoiceSchema = z
   .object({
     clientRequestId: z.string().uuid().optional(),
+    invoiceNumber: z.string().trim().min(1).max(64).optional(),
     customerId: optionalId,
     customerName: z.string().trim().min(1).optional(),
     customerPhone: z.string().trim().optional(),

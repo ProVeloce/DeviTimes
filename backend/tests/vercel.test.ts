@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import coreApp, { shouldWarmDb } from '../src/app.js';
+import { generateInvoiceNumber } from '../src/services/invoice-number.service.js';
 
 delete process.env.DATABASE_URL;
 delete process.env.JWT_SECRET;
@@ -67,4 +68,10 @@ test('database keep-alive endpoint skips settings warmup and enforces CRON_SECRE
   });
 
   assert.equal(response.status, 401);
+});
+
+test('generateInvoiceNumber uses DEVI{YYYYMMDDHHMMSSMillisecondMicrosecond} format', async () => {
+  const invoiceNumber = await generateInvoiceNumber();
+
+  assert.match(invoiceNumber, /^DEVI\d{20}$/);
 });

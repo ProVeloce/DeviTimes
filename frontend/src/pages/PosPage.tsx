@@ -25,10 +25,11 @@ import { searchProducts, getByBarcode } from '@/services/products.service';
 import {
   buildCreateInvoicePayload,
   buildPayments,
+  generateClientInvoiceNumber,
   validateCartForInvoice,
   type PaymentMode,
 } from '@/lib/invoice-payload';
-import { createInvoice, formatApiValidationError } from '@/services/invoices.service';
+import { buildLocalInvoice, createInvoice, formatApiValidationError } from '@/services/invoices.service';
 import type { Customer, Invoice, Product, ProductVariant, ShopSettings } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -85,7 +86,6 @@ export function PosPage() {
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('CASH');
   const [mixedCash, setMixedCash] = useState('');
   const [mixedUpi, setMixedUpi] = useState('');
-  const [saving, setSaving] = useState(false);
   const [printerSetupPending, setPrinterSetupPending] = useState(false);
   const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false);
   const [debouncedLookup, setDebouncedLookup] = useState('');
@@ -255,84 +255,92 @@ export function PosPage() {
       }
     }
 
-    const payload = buildCreateInvoicePayload(lines, {
-      customerId,
-      customerName,
-      customerPhone,
-      billDiscount,
-      paymentMode,
-      mixedCash,
-      mixedUpi,
-      grandTotal: totals.grandTotal,
-    });
+    const requestId = crypto.randomUUID();
+    const invoiceNumber = generateClientInvoiceNumber();
+    const payload = {
+      ...buildCreateInvoicePayload(lines, {
+        customerId,
+        customerName,
+        customerPhone,
+        billDiscount,
+        paymentMode,
+        mixedCash,
+        mixedUpi,
+        grandTotal: totals.grandTotal,
+      }),
+      clientRequestId: requestId,
+      invoiceNumber,
+    };
+
+    const instantInvoice = buildLocalInvoice(payload, `temp-${requestId}`);
+
+    queryClient.setQueryData<{ data: Invoice[]; total: number } | undefined>(
+      ['invoices', ''],
+      (prev) =>
+        prev
+          ? { data: [instantInvoice, ...prev.data], total: prev.total + 1 }
+          : { data: [instantInvoice], total: 1 }
+    );
+
+    toast(
+      navigator.onLine ? 'Bill saved' : 'Saved offline',
+      navigator.onLine
+        ? instantInvoice.invoiceNumber
+        : `${instantInvoice.invoiceNumber} saved on this device`
+    );
 
     const printWindow = andPrint ? openPrintWindow() : null;
-    setSaving(true);
-    try {
-      const invoice = await createInvoice(payload);
-
-      queryClient.setQueryData<{ data: Invoice[]; total: number } | undefined>(
-        ['invoices', ''],
-        (prev) =>
-          prev
-            ? { data: [invoice, ...prev.data], total: prev.total + 1 }
-            : { data: [invoice], total: 1 }
-      );
-
-      toast(
-        navigator.onLine ? 'Bill saved' : 'Saved offline',
-        navigator.onLine
-          ? `${invoice.invoiceNumber} saved locally and syncing to database…`
-          : `${invoice.invoiceNumber} is stored on this device and will sync when online`
-      );
-
-      if (andPrint && settings) {
-        const savedInvoice = {
-          ...invoice,
-          subtotal: Number(invoice.subtotal),
-          gstAmount: Number(invoice.gstAmount),
-          discount: Number(invoice.discount),
-          grandTotal: Number(invoice.grandTotal),
-        };
-        if (printWindow) {
-          printHtml(
-            fullInvoice
-              ? buildInvoiceHtml(savedInvoice, settings)
-              : buildThermalReceiptHtml(savedInvoice, settings),
-            printWindow
-          );
-        } else {
-          toast(
-            'Print blocked',
-            `Invoice ${invoice.invoiceNumber} was saved. Allow pop-ups to print it.`,
-            'error'
-          );
-        }
+    if (andPrint && settings) {
+      const savedInvoice = {
+        ...instantInvoice,
+        subtotal: Number(instantInvoice.subtotal),
+        gstAmount: Number(instantInvoice.gstAmount),
+        discount: Number(instantInvoice.discount),
+        grandTotal: Number(instantInvoice.grandTotal),
+      };
+      if (printWindow) {
+        printHtml(
+          fullInvoice
+            ? buildInvoiceHtml(savedInvoice, settings)
+            : buildThermalReceiptHtml(savedInvoice, settings),
+          printWindow
+        );
+      } else {
+        toast(
+          'Print blocked',
+          `Invoice ${instantInvoice.invoiceNumber} was saved. Allow pop-ups to print it.`,
+          'error'
+        );
       }
-
-      clearBill();
-      setMixedCash('');
-      setMixedUpi('');
-      void queryClient.invalidateQueries({ queryKey: ['customers'] });
-      void queryClient.invalidateQueries({ queryKey: ['customer-directory'] });
-      void queryClient.invalidateQueries({ queryKey: ['pos-products'] });
-      void queryClient.invalidateQueries({ queryKey: ['products'] });
-      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      void queryClient.invalidateQueries({ queryKey: ['invoices'] });
-      barcodeRef.current?.focus();
-    } catch (err) {
-      printWindow?.close();
-      const msg =
-        err instanceof ApiError
-          ? err.details
-            ? formatApiValidationError(err.details)
-            : err.message
-          : 'Failed to save bill';
-      toast('Error', msg, 'error');
-    } finally {
-      setSaving(false);
     }
-  }, [lines, billDiscount, customerId, customerName, customerPhone, paymentMode, mixedCash, mixedUpi, totals.grandTotal, settings, clearBill, queryClient, getLineAvailableStock]);
+
+    clearBill();
+    setMixedCash('');
+    setMixedUpi('');
+    barcodeRef.current?.focus();
+
+    void createInvoice(payload, {
+      catalogProducts: products.length > 0 ? products : undefined,
+      localInvoice: instantInvoice,
+    })
+      .then(() => {
+        void queryClient.invalidateQueries({ queryKey: ['customers'] });
+        void queryClient.invalidateQueries({ queryKey: ['customer-directory'] });
+        void queryClient.invalidateQueries({ queryKey: ['pos-products'] });
+        void queryClient.invalidateQueries({ queryKey: ['products'] });
+        void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+        void queryClient.invalidateQueries({ queryKey: ['invoices'] });
+      })
+      .catch((err) => {
+        const msg =
+          err instanceof ApiError
+            ? err.details
+              ? formatApiValidationError(err.details)
+              : err.message
+            : 'Failed to save bill';
+        toast('Error', msg, 'error');
+      });
+  }, [lines, billDiscount, customerId, customerName, customerPhone, paymentMode, mixedCash, mixedUpi, totals.grandTotal, settings, clearBill, queryClient, getLineAvailableStock, products]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -762,7 +770,7 @@ export function PosPage() {
               <Button
                 className="w-full"
                 variant="accent"
-                disabled={saving || lines.length === 0}
+                disabled={lines.length === 0}
                 onClick={() => handleSave(false)}
               >
                 <Save className="h-4 w-4" />
@@ -771,7 +779,7 @@ export function PosPage() {
               <Button
                 className="w-full"
                 variant="default"
-                disabled={saving || lines.length === 0 || !settings}
+                disabled={lines.length === 0 || !settings}
                 onClick={() => handleSave(true, true)}
               >
                 <FileText className="h-4 w-4" />
@@ -780,7 +788,7 @@ export function PosPage() {
               <Button
                 className="w-full"
                 variant="outline"
-                disabled={saving || lines.length === 0 || !settings}
+                disabled={lines.length === 0 || !settings}
                 onClick={() => handleSave(true)}
               >
                 <Printer className="h-4 w-4" />
