@@ -27,7 +27,13 @@ const SettingsPage = lazy(() => import('@/pages/SettingsPage').then((m) => ({ de
 
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { staleTime: 30_000, retry: 1 },
+    queries: {
+      staleTime: Infinity,
+      gcTime: 24 * 60 * 60 * 1000,
+      refetchOnMount: false,
+      refetchOnWindowFocus: false,
+      retry: 1,
+    },
   },
 });
 
@@ -191,14 +197,19 @@ export default function App() {
   }, [userId, userRole, token]);
 
   useEffect(() => {
-    if (!token || !userId || pendingCount === 0) return;
+    if (!token || !userId) return;
     const interval = window.setInterval(() => {
       if (navigator.onLine) {
-        void syncPendingMutations();
+        if (pendingCount > 0) {
+          void syncPendingMutations();
+        }
+        if (document.visibilityState === 'visible') {
+          void preloadAllAppData(queryClient, userRole);
+        }
       }
-    }, 10_000);
+    }, pendingCount > 0 ? 10_000 : 60_000);
     return () => window.clearInterval(interval);
-  }, [token, userId, pendingCount]);
+  }, [token, userId, userRole, pendingCount]);
 
   return (
     <QueryClientProvider client={queryClient}>

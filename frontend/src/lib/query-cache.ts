@@ -98,8 +98,8 @@ export function subscribeQueryCachePersistence(
 let preloadInFlight: Promise<void> | null = null;
 
 /**
- * Preloads core datasets into both IndexedDB and React Query/localStorage
- * whenever the browser is online so all views work smoothly offline.
+ * Refreshes core datasets in the background from the database into both
+ * IndexedDB and React Query/localStorage without blocking section navigation.
  */
 export function preloadAllAppData(
   queryClient: QueryClient,
@@ -111,69 +111,69 @@ export function preloadAllAppData(
   if (preloadInFlight) return preloadInFlight;
 
   const tasks: Array<Promise<unknown>> = [
-    queryClient.prefetchQuery({
+    queryClient.fetchQuery({
       queryKey: ['settings'],
       queryFn: () => api('/settings'),
-      staleTime: 30_000,
+      staleTime: 0,
     }),
-    queryClient.prefetchQuery({
+    queryClient.fetchQuery({
       queryKey: ['categories'],
       queryFn: listCategories,
-      staleTime: 30_000,
+      staleTime: 0,
     }),
-    queryClient.prefetchQuery({
+    queryClient.fetchQuery({
       queryKey: ['pos-products', '', ''],
       queryFn: () => searchProducts(),
-      staleTime: 30_000,
+      staleTime: 0,
     }),
-    queryClient.prefetchQuery({
+    queryClient.fetchQuery({
       queryKey: ['products', '', ''],
       queryFn: () => searchProducts(),
-      staleTime: 30_000,
+      staleTime: 0,
     }),
-    queryClient.prefetchQuery({
+    queryClient.fetchQuery({
       queryKey: ['invoices', ''],
       queryFn: () => listInvoices(),
-      staleTime: 30_000,
+      staleTime: 0,
     }),
-    queryClient.prefetchQuery({
+    queryClient.fetchQuery({
       queryKey: ['dashboard'],
       queryFn: () => api('/dashboard/stats'),
-      staleTime: 30_000,
+      staleTime: 0,
     }),
-    queryClient.prefetchQuery({
+    queryClient.fetchQuery({
       queryKey: ['auth', 'me'],
       queryFn: getMe,
-      staleTime: 30_000,
+      staleTime: 0,
     }),
-    queryClient.prefetchQuery({
+    queryClient.fetchQuery({
       queryKey: ['customers', ''],
       queryFn: () => searchCustomers(),
-      staleTime: 30_000,
+      staleTime: 0,
     }),
   ];
 
   if (role === 'ADMIN') {
     tasks.push(
-      queryClient.prefetchQuery({
+      queryClient.fetchQuery({
         queryKey: ['customer-directory'],
         queryFn: listCustomerDirectory,
-        staleTime: 30_000,
+        staleTime: 0,
       }),
-      queryClient.prefetchQuery({
+      queryClient.fetchQuery({
         queryKey: ['stock-history'],
         queryFn: () => listStockHistory({ limit: 50 }),
-        staleTime: 30_000,
+        staleTime: 0,
       }),
-      queryClient.prefetchQuery({
+      queryClient.fetchQuery({
         queryKey: ['users'],
         queryFn: listUsers,
-        staleTime: 30_000,
+        staleTime: 0,
       }),
-      queryClient.prefetchQuery({
+      queryClient.fetchQuery({
         queryKey: ['report-inventory'],
         queryFn: () => api('/reports/inventory'),
-        staleTime: 30_000,
+        staleTime: 0,
       })
     );
   }
