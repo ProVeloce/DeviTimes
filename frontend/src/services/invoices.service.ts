@@ -4,6 +4,7 @@ import {
   queueMutation,
   readCachedResponse,
   removeMutation,
+  syncPendingMutations,
   updateCachedInvoiceLists,
   writeCachedResponse,
 } from '@/lib/offline-sync';
@@ -11,91 +12,129 @@ import { calcLineTotal } from '@/lib/pos-calculations';
 import { searchProducts } from '@/services/products.service';
 import { useAuthStore } from '@/store/auth.store';
 import type { CreateInvoicePayload } from '@/lib/invoice-payload';
-import type { Invoice } from '@/types';
+import type { Invoice, Product } from '@/types';
 
 export async function createInvoice(payload: CreateInvoicePayload) {
   const requestId = payload.clientRequestId ?? crypto.randomUUID();
   const requestPayload = { ...payload, clientRequestId: requestId };
-  if (import.meta.env.DEV) {
-    console.log('[createInvoice] POST /invoices', requestPayload);
+
+  // Validate against local cached catalogue first so saving is instant
+  let catalog: { data: Product[] } | null = await readCachedResponse<{ data: Product[] }>('/products');
+  if (!catalog) {
+    try {
+      catalog = await searchProducts();
+    } catch (catalogError) {
+      if (catalogError instanceof TypeError) {
+        throw new ApiError(
+          'The offline product catalogue is unavailable. Reconnect and load products before creating a bill.',
+          503
+        );
+      }
+      throw catalogError;
+    }
+  }
+  if (!catalog) {
+    throw new ApiError('The product catalogue is unavailable.', 503);
   }
 
-  try {
-    return await api<Invoice>('/invoices', {
-      method: 'POST',
-      body: JSON.stringify(requestPayload),
-    });
-  } catch (err) {
-    if (err instanceof TypeError) {
-      let catalog: Awaited<ReturnType<typeof searchProducts>>;
-      try {
-        catalog = await searchProducts();
-      } catch (catalogError) {
-        if (catalogError instanceof TypeError) {
-          throw new ApiError('The offline product catalogue is unavailable. Reconnect and load products before creating a bill.', 503);
-        }
-        throw catalogError;
-      }
-      for (const item of requestPayload.items) {
-        if (!item.productId) continue;
-        const product = catalog.data.find((entry) => entry.id === item.productId);
-        const variant = item.variantId
-          ? product?.variants?.find((entry) => entry.id === item.variantId)
-          : undefined;
-        const available = variant?.stockQuantity ?? product?.stockQuantity;
-        if (available === undefined) {
-          throw new ApiError(`Cannot verify offline stock for ${item.itemName}. Refresh the catalogue while online before selling it.`, 409);
-        }
-        if (available < item.quantity) {
-          throw new ApiError(`Not enough offline stock for ${item.itemName}. Available: ${available}.`, 409);
-        }
-      }
-
-      const queued = await queueMutation('POST', '/invoices', requestPayload);
-      const items = requestPayload.items.map((item) => {
-        const totals = calcLineTotal(item.quantity, item.unitPrice, item.discount, item.gstPercent);
-        return { ...item, ...totals };
-      });
-      const subtotal = items.reduce((sum, item) => sum + item.lineSubtotal, 0);
-      const gstAmount = items.reduce((sum, item) => sum + item.gstAmount, 0);
-      const discount = Number(requestPayload.discount) || 0;
-      const offlineInvoice: Invoice = {
-        id: `offline-${queued.id}`,
-        invoiceNumber: `OFFLINE-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${requestId.slice(0, 8)}`,
-        subtotal,
-        discount,
-        gstAmount,
-        grandTotal: Math.round((subtotal + gstAmount - discount) * 100) / 100,
-        status: 'SYNC_PENDING',
-        createdAt: new Date().toISOString(),
-        customer: requestPayload.customerName
-          ? { name: requestPayload.customerName, phone: requestPayload.customerPhone }
-          : null,
-        payments: requestPayload.payments,
-        items,
-      };
-
-      const cached = await readCachedResponse<{ data: Invoice[]; total: number }>('/invoices?');
-      const existing = cached?.data ?? [];
-      await writeCachedResponse('/invoices?', {
-        data: [offlineInvoice, ...existing],
-        total: (cached?.total ?? existing.length) + 1,
-      });
-      return offlineInvoice;
+  for (const item of requestPayload.items) {
+    if (!item.productId) continue;
+    const product = catalog.data.find((entry) => entry.id === item.productId);
+    const variant = item.variantId
+      ? product?.variants?.find((entry) => entry.id === item.variantId)
+      : undefined;
+    const available = variant?.stockQuantity ?? product?.stockQuantity;
+    if (available === undefined) {
+      throw new ApiError(
+        `Cannot verify stock for ${item.itemName}. Refresh the catalogue while online before selling it.`,
+        409
+      );
     }
-
-    if (import.meta.env.DEV && err instanceof ApiError) {
-      console.error('[createInvoice] failed', err.status, err.message, err.details);
+    if (available < item.quantity) {
+      throw new ApiError(
+        `Insufficient stock for ${item.itemName}. Available: ${available}.`,
+        409
+      );
     }
-    throw err;
   }
+
+  // Save locally first (IndexedDB mutation queue + cached invoice list)
+  const queued = await queueMutation('POST', '/invoices', requestPayload, { deferSync: true });
+  const items = requestPayload.items.map((item) => {
+    const totals = calcLineTotal(item.quantity, item.unitPrice, item.discount, item.gstPercent);
+    return { ...item, ...totals };
+  });
+  const subtotal = items.reduce((sum, item) => sum + item.lineSubtotal, 0);
+  const gstAmount = items.reduce((sum, item) => sum + item.gstAmount, 0);
+  const discount = Number(requestPayload.discount) || 0;
+  const offlineInvoice: Invoice = {
+    id: `offline-${queued.id}`,
+    clientRequestId: requestId,
+    invoiceNumber: `OFFLINE-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${requestId.slice(0, 8)}`,
+    subtotal,
+    discount,
+    gstAmount,
+    grandTotal: Math.round((subtotal + gstAmount - discount) * 100) / 100,
+    status: 'SYNC_PENDING',
+    createdAt: queued.createdAt,
+    customer: requestPayload.customerName
+      ? { name: requestPayload.customerName, phone: requestPayload.customerPhone }
+      : null,
+    payments: requestPayload.payments,
+    items,
+  };
+
+  const cached = await readCachedResponse<{ data: Invoice[]; total: number }>('/invoices?');
+  const existing = cached?.data ?? [];
+  await writeCachedResponse('/invoices?', {
+    data: [offlineInvoice, ...existing],
+    total: (cached?.total ?? existing.length) + 1,
+  });
+
+  // Sync to the database immediately in the background when online
+  if (navigator.onLine) {
+    void syncPendingMutations();
+  }
+
+  return offlineInvoice;
 }
 
 export async function listInvoices(params?: { page?: number; search?: string }) {
   const q = new URLSearchParams();
   if (params?.page) q.set('page', String(params.page));
   if (params?.search) q.set('search', params.search);
-  return api<{ data: Invoice[]; total: number }>(`/invoices?${q}`);
+  const result = await api<{ data: Invoice[]; total: number }>(`/invoices?${q}`);
+
+  if (!params?.page || params.page === 1) {
+    const userId = useAuthStore.getState().user?.id;
+    const pending = (await getPendingMutations()).filter(
+      (m) => m.path === '/invoices' && m.userId === userId
+    );
+    if (pending.length > 0) {
+      const existingClientIds = new Set(
+        result.data.map((inv) => inv.clientRequestId).filter(Boolean)
+      );
+      const cached = await readCachedResponse<{ data: Invoice[]; total: number }>('/invoices?');
+      const pendingLocalInvoices = (cached?.data ?? []).filter(
+        (inv) =>
+          inv.status === 'SYNC_PENDING' &&
+          (!inv.clientRequestId || !existingClientIds.has(inv.clientRequestId))
+      );
+      const filteredPending = params?.search
+        ? pendingLocalInvoices.filter((inv) =>
+            inv.invoiceNumber.toLowerCase().includes(params.search!.trim().toLowerCase())
+          )
+        : pendingLocalInvoices;
+      if (filteredPending.length > 0) {
+        return {
+          data: [...filteredPending, ...result.data],
+          total: result.total + filteredPending.length,
+        };
+      }
+    }
+  }
+
+  return result;
 }
 
 export async function getInvoice(id: string) {

@@ -29,7 +29,7 @@ import {
   type PaymentMode,
 } from '@/lib/invoice-payload';
 import { createInvoice, formatApiValidationError } from '@/services/invoices.service';
-import type { Customer, Product, ProductVariant, ShopSettings } from '@/types';
+import type { Customer, Invoice, Product, ProductVariant, ShopSettings } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -271,11 +271,19 @@ export function PosPage() {
     try {
       const invoice = await createInvoice(payload);
 
+      queryClient.setQueryData<{ data: Invoice[]; total: number } | undefined>(
+        ['invoices', ''],
+        (prev) =>
+          prev
+            ? { data: [invoice, ...prev.data], total: prev.total + 1 }
+            : { data: [invoice], total: 1 }
+      );
+
       toast(
-        invoice.status === 'SYNC_PENDING' ? 'Saved offline' : 'Bill saved',
-        invoice.status === 'SYNC_PENDING'
-          ? `${invoice.invoiceNumber} is stored on this device and will sync when online`
-          : invoice.invoiceNumber
+        navigator.onLine ? 'Bill saved' : 'Saved offline',
+        navigator.onLine
+          ? `${invoice.invoiceNumber} saved locally and syncing to database…`
+          : `${invoice.invoiceNumber} is stored on this device and will sync when online`
       );
 
       if (andPrint && settings) {

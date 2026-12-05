@@ -110,7 +110,12 @@ export async function getPendingMutationCount() {
   return count;
 }
 
-export async function queueMutation(method: OfflineMethod, path: string, body?: unknown): Promise<OfflineMutation> {
+export async function queueMutation(
+  method: OfflineMethod,
+  path: string,
+  body?: unknown,
+  options?: { deferSync?: boolean }
+): Promise<OfflineMutation> {
   const mutation: OfflineMutation = {
     id: `offline-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     method,
@@ -129,7 +134,7 @@ export async function queueMutation(method: OfflineMethod, path: string, body?: 
     transaction.onabort = () => reject(transaction.error ?? new Error('Could not queue offline change.'));
   });
   await getPendingMutationCount();
-  if (navigator.onLine) void syncPendingMutations();
+  if (!options?.deferSync && navigator.onLine) void syncPendingMutations();
   return mutation;
 }
 
