@@ -25,23 +25,38 @@ export const loginSchema = z.object({
   password: z.string().min(1, 'Password is required'),
 });
 
-export const createUserSchema = z.object({
-  email: userIdentifierSchema,
-  username: optionalUsernameSchema,
-  password: z.string().min(6).max(128),
-  name: z.string().trim().min(2).max(100),
-  role: z.enum(['ADMIN', 'CASHIER']).optional(),
-  isActive: z.boolean().optional(),
-});
+const optionalEmailOrIdentifierSchema = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  userIdentifierSchema.optional()
+);
 
-export const updateUserSchema = z.object({
-  email: userIdentifierSchema,
-  username: optionalUsernameSchema,
-  password: z.string().min(6).max(128).optional(),
-  name: z.string().trim().min(2).max(100),
-  role: z.enum(['ADMIN', 'CASHIER']),
-  isActive: z.boolean(),
-});
+export const createUserSchema = z
+  .object({
+    email: optionalEmailOrIdentifierSchema,
+    username: optionalUsernameSchema,
+    password: z.string().min(6).max(128),
+    name: z.string().trim().min(2).max(100),
+    role: z.enum(['ADMIN', 'CASHIER']).optional(),
+    isActive: z.boolean().optional(),
+  })
+  .refine((data) => Boolean(data.email || data.username), {
+    message: 'Either username or email is required',
+    path: ['email'],
+  });
+
+export const updateUserSchema = z
+  .object({
+    email: optionalEmailOrIdentifierSchema,
+    username: optionalUsernameSchema,
+    password: z.string().min(6).max(128).optional(),
+    name: z.string().trim().min(2).max(100),
+    role: z.enum(['ADMIN', 'CASHIER']),
+    isActive: z.boolean(),
+  })
+  .refine((data) => Boolean(data.email || data.username), {
+    message: 'Either username or email is required',
+    path: ['email'],
+  });
 
 export const updateProfileSchema = z
   .object({

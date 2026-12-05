@@ -175,4 +175,20 @@ test('user and profile username schemas normalize and enforce matching confirmat
     }).success,
     false,
   );
+
+  const usernameOnly = createUserSchema.parse({
+    username: 'CashierOne',
+    password: 'secure-password',
+    name: 'Cashier One',
+  });
+  assert.equal(usernameOnly.username, 'cashierone');
+  assert.equal(usernameOnly.email, undefined);
+
+  assert.equal(
+    createUserSchema.safeParse({
+      password: 'secure-password',
+      name: 'Missing Both',
+    }).success,
+    false,
+  );
 });

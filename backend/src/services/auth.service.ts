@@ -596,7 +596,7 @@ async function createLoginResult(
 export async function createUser(
   db: Database,
   data: {
-    email: string;
+    email?: string;
     username?: string;
     password: string;
     name: string;
@@ -606,8 +606,9 @@ export async function createUser(
 ) {
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(734129085)`);
-    const email = data.email.trim().toLowerCase();
     const username = data.username?.trim().toLowerCase() || undefined;
+    const email = data.email?.trim().toLowerCase() || username;
+    if (!email) throw new AppError('Either username or email is required', 400);
     const [existingEmail] = await tx
       .select({ id: users.id })
       .from(users)
@@ -665,7 +666,7 @@ export async function updateUser(
   userId: string,
   actorId: string,
   data: {
-    email: string;
+    email?: string;
     username?: string;
     password?: string;
     name: string;
@@ -682,8 +683,9 @@ export async function updateUser(
       throw new AppError('You cannot change your own role or deactivate your account', 409);
     }
 
-    const email = data.email.trim().toLowerCase();
     const username = data.username?.trim().toLowerCase() || undefined;
+    const email = data.email?.trim().toLowerCase() || username;
+    if (!email) throw new AppError('Either username or email is required', 400);
     const [duplicateEmail] = await tx
       .select({ id: users.id })
       .from(users)

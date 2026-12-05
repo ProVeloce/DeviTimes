@@ -199,10 +199,16 @@ export function UsersPage() {
   const handleSave = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setFormError(null);
+    const trimmedEmail = form.email.trim();
+    const trimmedUsername = form.username.trim();
+    if (!trimmedEmail && !trimmedUsername) {
+      setFormError('Enter either a username or an email.');
+      return;
+    }
     const data: UserInput = {
       name: form.name.trim(),
-      email: form.email.trim(),
-      username: form.username.trim(),
+      email: trimmedEmail || trimmedUsername,
+      username: trimmedUsername,
       role: form.role,
       isActive: form.isActive,
       ...(form.password ? { password: form.password } : {}),
@@ -293,10 +299,16 @@ export function UsersPage() {
                             )}
                           </p>
                           <p className="text-xs text-[var(--color-muted-foreground)]">
-                            {user.username ? (
-                              <span className="font-mono">@{user.username} · </span>
-                            ) : null}
-                            {user.email}
+                            {user.username && user.username === user.email ? (
+                              <span className="font-mono">@{user.username}</span>
+                            ) : (
+                              <>
+                                {user.username ? (
+                                  <span className="font-mono">@{user.username} · </span>
+                                ) : null}
+                                {user.email}
+                              </>
+                            )}
                           </p>
                         </td>
                         <td className="p-3">
@@ -373,34 +385,38 @@ export function UsersPage() {
                 onChange={(event) => updateForm({ ...form, name: event.target.value })}
               />
             </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="user-username">Username</Label>
-                <Input
-                  id="user-username"
-                  type="text"
-                  minLength={2}
-                  maxLength={100}
-                  pattern="\S+"
-                  autoComplete="username"
-                  placeholder="e.g. rahul.cashier"
-                  value={form.username}
-                  onChange={(event) => updateForm({ ...form, username: event.target.value })}
-                />
+            <div className="space-y-1.5">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="user-username">Username</Label>
+                  <Input
+                    id="user-username"
+                    type="text"
+                    minLength={2}
+                    maxLength={100}
+                    pattern="\S+"
+                    autoComplete="username"
+                    placeholder="e.g. rahul.cashier"
+                    value={form.username}
+                    onChange={(event) => updateForm({ ...form, username: event.target.value })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="user-email">Email</Label>
+                  <Input
+                    id="user-email"
+                    type="email"
+                    maxLength={254}
+                    autoComplete="email"
+                    placeholder="e.g. rahul@devitimes.com"
+                    value={form.email}
+                    onChange={(event) => updateForm({ ...form, email: event.target.value })}
+                  />
+                </div>
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="user-email">Email</Label>
-                <Input
-                  id="user-email"
-                  type="email"
-                  required
-                  maxLength={254}
-                  autoComplete="email"
-                  placeholder="e.g. rahul@devitimes.com"
-                  value={form.email}
-                  onChange={(event) => updateForm({ ...form, email: event.target.value })}
-                />
-              </div>
+              <p className="text-xs text-[var(--color-muted-foreground)]">
+                Enter either Username or Email (at least one is required).
+              </p>
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="user-password">
