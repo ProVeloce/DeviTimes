@@ -10,7 +10,7 @@ const inventory = new Hono<AppEnv>();
 
 inventory.use('*', authMiddleware);
 
-inventory.get('/history', async (c) => {
+inventory.get('/history', adminOnly, async (c) => {
   const db = createDb(c.env.DATABASE_URL);
   const result = await productService.listStockHistory(
     db,
@@ -20,7 +20,7 @@ inventory.get('/history', async (c) => {
   return ok(c, result);
 });
 
-inventory.get('/history/:id', async (c) => {
+inventory.get('/history/:id', adminOnly, async (c) => {
   const db = createDb(c.env.DATABASE_URL);
   const detail = await productService.getStockHistoryDetail(db, c.req.param('id'));
   return ok(c, detail);

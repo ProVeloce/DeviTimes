@@ -102,9 +102,19 @@ app.use(
   })
 );
 
+const publicDbPaths = new Set([
+  '/api/auth/login',
+  '/api/auth/google',
+  '/api/auth/mfa/verify',
+  '/api/setup/initialize',
+]);
+
 app.use('*', async (c, next) => {
   if (shouldWarmDb(c.req.method, c.req.path)) {
-    await warmDb(c.env);
+    const hasBearer = c.req.header('Authorization')?.startsWith('Bearer ');
+    if (publicDbPaths.has(c.req.path) || hasBearer) {
+      await warmDb(c.env);
+    }
   }
   return next();
 });

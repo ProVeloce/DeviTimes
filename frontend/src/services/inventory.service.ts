@@ -93,7 +93,9 @@ export async function adjustStock(
   } catch (error) {
     if (error instanceof TypeError) {
       const targetProductId = requestPayload.productId ?? productMeta?.productId;
-      const cachedCatalog = await readCachedResponse<{ data: Product[] }>('/products');
+      const cachedCatalog =
+        (await readCachedResponse<{ data: Product[] }>('/products?limit=100')) ??
+        (await readCachedResponse<{ data: Product[] }>('/products'));
       const matchedProduct = targetProductId
         ? cachedCatalog?.data.find((p) => p.id === targetProductId)
         : undefined;
@@ -131,7 +133,10 @@ export async function adjustStock(
           }
           return { ...p, stockQuantity: newQty };
         });
-        await writeCachedResponse('/products', { ...cachedCatalog, data: updatedProducts });
+        await Promise.all([
+          writeCachedResponse('/products?limit=100', { ...cachedCatalog, data: updatedProducts }),
+          writeCachedResponse('/products', { ...cachedCatalog, data: updatedProducts }),
+        ]);
       }
 
       const historyEntry: StockHistoryEntry = {
@@ -189,7 +194,9 @@ export async function listStockHistory(params?: { page?: number; limit?: number 
 }
 
 async function buildOfflineHistoryDetail(entry: StockHistoryEntry): Promise<StockHistoryDetail> {
-  const cachedCatalog = await readCachedResponse<{ data: Product[] }>('/products');
+  const cachedCatalog =
+    (await readCachedResponse<{ data: Product[] }>('/products?limit=100')) ??
+    (await readCachedResponse<{ data: Product[] }>('/products'));
   const product =
     (entry.productId
       ? cachedCatalog?.data.find((p) => p.id === entry.productId)

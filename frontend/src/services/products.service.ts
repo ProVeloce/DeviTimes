@@ -1,5 +1,10 @@
-import { api } from '@/lib/api';
-import { getPendingMutations, queueMutation, readCachedResponse } from '@/lib/offline-sync';
+import { api, isNetworkRefreshActive } from '@/lib/api';
+import {
+  getPendingMutations,
+  queueMutation,
+  readCachedResponse,
+  writeCachedResponse,
+} from '@/lib/offline-sync';
 import { useAuthStore } from '@/store/auth.store';
 import type { Product, ProductVariant } from '@/types';
 
@@ -25,25 +30,78 @@ interface CachedInvoiceForStock {
   items?: Array<{ productId?: string | null; variantId?: string | null; quantity: number }>;
 }
 
+function matchesProductSearch(product: Product, term: string): boolean {
+  if (
+    [product.name, product.code, product.serialNo, product.barcode, product.brand].some((value) =>
+      value?.toLocaleLowerCase().includes(term)
+    )
+  ) {
+    return true;
+  }
+  return Boolean(
+    product.variants?.some((v) =>
+      [v.sku, v.barcode, v.color, v.size].some((value) =>
+        value?.toLocaleLowerCase().includes(term)
+      )
+    )
+  );
+}
+
+async function fetchAllProductsFromServer(): Promise<{ data: Product[]; total: number }> {
+  const all: Product[] = [];
+  let page = 1;
+  const limit = 200;
+  let total = 0;
+
+  while (true) {
+    const res = await api<{ data: Product[]; total?: number }>(
+      `/products?page=${page}&limit=${limit}`
+    );
+    all.push(...res.data);
+    total = res.total ?? all.length;
+    if (res.data.length < limit || all.length >= total) break;
+    page += 1;
+  }
+
+  const payload = { data: all, total };
+  await Promise.all([
+    writeCachedResponse('/products?limit=100', payload),
+    writeCachedResponse('/products', payload),
+  ]);
+  return payload;
+}
+
 export async function searchProducts(search?: string, categoryId?: string) {
-  const params = new URLSearchParams();
-  if (search) params.set('search', search);
-  if (categoryId) params.set('categoryId', categoryId);
-  params.set('limit', '100');
-  const path = `/products?${params}`;
-  let result: { data: Product[] };
-  try {
-    result = await api<{ data: Product[] }>(path);
-  } catch (error) {
-    if (navigator.onLine && !(error instanceof TypeError)) throw error;
-    const fallback = await api<{ data: Product[] }>('/products?limit=100');
-    const term = search?.toLocaleLowerCase();
+  const term = search?.trim().toLocaleLowerCase() ?? '';
+  let result: { data: Product[] } | null = null;
+
+  if (!isNetworkRefreshActive()) {
+    result =
+      (await readCachedResponse<{ data: Product[] }>('/products?limit=100').catch(() => null)) ??
+      (await readCachedResponse<{ data: Product[] }>('/products').catch(() => null));
+  }
+
+  if (!result) {
+    if (navigator.onLine && !term && !categoryId) {
+      result = await fetchAllProductsFromServer();
+    } else if (navigator.onLine) {
+      try {
+        result = await fetchAllProductsFromServer();
+      } catch (error) {
+        if (navigator.onLine && !(error instanceof TypeError)) throw error;
+        result =
+          (await readCachedResponse<{ data: Product[] }>('/products?limit=100')) ??
+          (await readCachedResponse<{ data: Product[] }>('/products')) ?? { data: [] };
+      }
+    } else {
+      result = { data: [] };
+    }
+  }
+
+  if (term || categoryId) {
     result = {
-      data: fallback.data.filter((product) => {
-        const matchesSearch =
-          !term ||
-          [product.name, product.code, product.serialNo, product.barcode, product.brand]
-            .some((value) => value?.toLocaleLowerCase().includes(term));
+      data: result.data.filter((product) => {
+        const matchesSearch = !term || matchesProductSearch(product, term);
         return matchesSearch && (!categoryId || product.categoryId === categoryId);
       }),
     };
@@ -165,14 +223,10 @@ export async function searchProducts(search?: string, categoryId?: string) {
     }
   }
 
-  const term = search?.toLocaleLowerCase();
   return {
     ...result,
     data: [...products.values()].filter((product) => {
-      const matchesSearch =
-        !term ||
-        [product.name, product.code, product.serialNo, product.barcode, product.brand]
-          .some((value) => value?.toLocaleLowerCase().includes(term));
+      const matchesSearch = !term || matchesProductSearch(product, term);
       return matchesSearch && (!categoryId || product.categoryId === categoryId);
     }),
   };

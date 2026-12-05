@@ -32,6 +32,10 @@ function getToken(): string | null {
 
 let networkRefreshDepth = 0;
 
+export function isNetworkRefreshActive(): boolean {
+  return networkRefreshDepth > 0;
+}
+
 export async function runWithNetworkRefresh<T>(fn: () => Promise<T>): Promise<T> {
   networkRefreshDepth += 1;
   try {

@@ -153,6 +153,12 @@ export async function getInventoryReport(db: Database) {
   return rows;
 }
 
+function escapeCsvCell(value: unknown): string {
+  const raw = String(value ?? '');
+  const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${neutralized.replace(/"/g, '""')}"`;
+}
+
 export function salesReportToCsv(
   invoices: Awaited<ReturnType<typeof getSalesReport>>['invoices']
 ): string {
@@ -162,14 +168,14 @@ export function salesReportToCsv(
     const customer = inv.customer?.name ?? 'Walk-in';
     const payment = inv.payments.map((p) => p.mode).join(';');
     return [
-      inv.invoiceNumber,
-      date,
-      `"${customer}"`,
+      escapeCsvCell(inv.invoiceNumber),
+      escapeCsvCell(date),
+      escapeCsvCell(customer),
       inv.subtotal,
       inv.gstAmount,
       inv.discount,
       inv.grandTotal,
-      payment,
+      escapeCsvCell(payment),
     ].join(',');
   });
   return header + lines.join('\n');
