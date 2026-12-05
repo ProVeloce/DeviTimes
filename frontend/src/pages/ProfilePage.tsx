@@ -21,6 +21,7 @@ import { downloadBlob } from '@/lib/api';
 import {
   beginMfaEnrollment,
   changeMyEmail,
+  changeMyUsername,
   confirmMfaEnrollment,
   disableMfa,
   getGoogleEmailVerificationConfig,
@@ -62,6 +63,10 @@ export function ProfilePage() {
     ...emptyPasswordFields,
   });
   const [emailDraft, setEmailDraft] = useState(storedUser?.email ?? '');
+  const [loginMethod, setLoginMethod] = useState<'EMAIL' | 'USERNAME'>('EMAIL');
+  const [usernameDraft, setUsernameDraft] = useState('');
+  const [confirmUsernameDraft, setConfirmUsernameDraft] = useState('');
+  const [usernameError, setUsernameError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [emailChangeError, setEmailChangeError] = useState<string | null>(null);
   const [emailVerificationPending, setEmailVerificationPending] = useState(false);
@@ -128,6 +133,23 @@ export function ProfilePage() {
       toast('Could not change login email', message, 'error');
     },
     onSettled: () => setEmailVerificationPending(false),
+  });
+
+  const usernameMutation = useMutation({
+    mutationFn: changeMyUsername,
+    onSuccess: (result) => {
+      useAuthStore.getState().setAuth(result.token, result.user);
+      queryClient.setQueryData(['auth', 'me'], { user: result.user });
+      setUsernameDraft('');
+      setConfirmUsernameDraft('');
+      setUsernameError(null);
+      toast('Login username updated', 'You can now sign in with your new username or email.');
+    },
+    onError: (error) => {
+      const message = getErrorMessage(error, 'Could not update your login username.');
+      setUsernameError(message);
+      toast('Could not change username', message, 'error');
+    },
   });
 
   const beginMfaMutation = useMutation({
@@ -456,72 +478,182 @@ export function ProfilePage() {
                 </Button>
               </form>
 
-              <div className="space-y-3 border-t border-[var(--color-border)] pt-5">
+              <div className="space-y-4 border-t border-[var(--color-border)] pt-5">
                 <div className="space-y-1.5">
-                  <Label htmlFor="profile-email">Login email</Label>
-                  <Input
-                    id="profile-email"
-                    type="email"
-                    maxLength={254}
-                    autoComplete="email"
-                    value={emailDraft}
-                    disabled={emailVerificationPending || emailMutation.isPending}
+                  <Label htmlFor="profile-login-using">Login using</Label>
+                  <select
+                    id="profile-login-using"
+                    className="flex h-10 w-full rounded-lg border border-[var(--color-input)] bg-[var(--color-card)] px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-ring)]/25"
+                    value={loginMethod}
                     onChange={(event) => {
-                      setEmailDraft(event.target.value);
+                      const next = event.target.value === 'USERNAME' ? 'USERNAME' : 'EMAIL';
+                      setLoginMethod(next);
                       setEmailChangeError(null);
+                      setUsernameError(null);
                     }}
-                  />
-                  <p className="text-xs leading-relaxed text-[var(--color-muted-foreground)]">
-                    To change it, sign in with the Google account that uses the new email address.
-                  </p>
+                  >
+                    <option value="EMAIL">Email</option>
+                    <option value="USERNAME">Username</option>
+                  </select>
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-9"
-                  onClick={handleEmailChange}
-                  disabled={
-                    !emailChanged ||
-                    !validEmailDraft ||
-                    !googleScriptReady ||
-                    emailVerificationPending ||
-                    emailMutation.isPending
-                  }
-                >
-                  {emailVerificationPending || emailMutation.isPending ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <img
-                      src={googleLogo}
-                      alt=""
-                      aria-hidden="true"
-                      className="h-4 w-4 object-contain"
-                    />
-                  )}
-                  {emailVerificationPending || emailMutation.isPending
-                    ? 'Verifying Google account…'
-                    : 'Verify and change email'}
-                </Button>
-                {(googleConfigQuery.isLoading ||
-                  googleConfigQuery.isError ||
-                  googleConfigQuery.data?.configured === false ||
-                  (googleConfigQuery.data?.configured && !googleScriptReady)) && (
-                  <p className="text-xs text-[var(--color-muted-foreground)]" role="status">
-                    {googleConfigQuery.isLoading
-                      ? 'Checking Google verification…'
-                      : googleConfigQuery.isError
-                        ? 'Google verification could not be checked. Try again online.'
-                        : googleConfigQuery.data?.configured === false
-                          ? 'Google email verification is not configured for this application.'
-                          : googleScriptFailed
-                            ? 'Google sign-in could not load. Check your connection and refresh.'
-                            : 'Loading Google verification…'}
-                  </p>
-                )}
-                {emailChangeError && (
-                  <p className="text-sm text-red-600" role="alert">
-                    {emailChangeError}
-                  </p>
+
+                {loginMethod === 'EMAIL' ? (
+                  <>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="profile-email">Login email</Label>
+                      <Input
+                        id="profile-email"
+                        type="email"
+                        maxLength={254}
+                        autoComplete="email"
+                        value={emailDraft}
+                        disabled={emailVerificationPending || emailMutation.isPending}
+                        onChange={(event) => {
+                          setEmailDraft(event.target.value);
+                          setEmailChangeError(null);
+                        }}
+                      />
+                      <p className="text-xs leading-relaxed text-[var(--color-muted-foreground)]">
+                        To change it, sign in with the Google account that uses the new email address.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-9"
+                      onClick={handleEmailChange}
+                      disabled={
+                        !emailChanged ||
+                        !validEmailDraft ||
+                        !googleScriptReady ||
+                        emailVerificationPending ||
+                        emailMutation.isPending
+                      }
+                    >
+                      {emailVerificationPending || emailMutation.isPending ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <img
+                          src={googleLogo}
+                          alt=""
+                          aria-hidden="true"
+                          className="h-4 w-4 object-contain"
+                        />
+                      )}
+                      {emailVerificationPending || emailMutation.isPending
+                        ? 'Verifying Google account…'
+                        : 'Verify and change email'}
+                    </Button>
+                    {(googleConfigQuery.isLoading ||
+                      googleConfigQuery.isError ||
+                      googleConfigQuery.data?.configured === false ||
+                      (googleConfigQuery.data?.configured && !googleScriptReady)) && (
+                      <p className="text-xs text-[var(--color-muted-foreground)]" role="status">
+                        {googleConfigQuery.isLoading
+                          ? 'Checking Google verification…'
+                          : googleConfigQuery.isError
+                            ? 'Google verification could not be checked. Try again online.'
+                            : googleConfigQuery.data?.configured === false
+                              ? 'Google email verification is not configured for this application.'
+                              : googleScriptFailed
+                                ? 'Google sign-in could not load. Check your connection and refresh.'
+                                : 'Loading Google verification…'}
+                      </p>
+                    )}
+                    {emailChangeError && (
+                      <p className="text-sm text-red-600" role="alert">
+                        {emailChangeError}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <form
+                    className="space-y-3"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      setUsernameError(null);
+                      const nextUsername = usernameDraft.trim().toLowerCase();
+                      const confirmNext = confirmUsernameDraft.trim().toLowerCase();
+                      if (!nextUsername || /\s/.test(nextUsername)) {
+                        setUsernameError('Enter a valid username without spaces.');
+                        return;
+                      }
+                      if (nextUsername !== confirmNext) {
+                        setUsernameError('New username and confirm username do not match.');
+                        return;
+                      }
+                      usernameMutation.mutate({
+                        username: nextUsername,
+                        confirmUsername: confirmNext,
+                      });
+                    }}
+                  >
+                    {profileQuery.data.user.username && (
+                      <p className="text-xs text-[var(--color-muted-foreground)]">
+                        Current username:{' '}
+                        <span className="font-mono font-semibold text-[var(--color-foreground)]">
+                          @{profileQuery.data.user.username}
+                        </span>
+                      </p>
+                    )}
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="profile-new-username">New username</Label>
+                        <Input
+                          id="profile-new-username"
+                          type="text"
+                          required
+                          minLength={2}
+                          maxLength={100}
+                          pattern="\S+"
+                          placeholder="Enter new username"
+                          value={usernameDraft}
+                          disabled={usernameMutation.isPending}
+                          onChange={(event) => {
+                            setUsernameDraft(event.target.value);
+                            setUsernameError(null);
+                          }}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="profile-confirm-username">Confirm username</Label>
+                        <Input
+                          id="profile-confirm-username"
+                          type="text"
+                          required
+                          minLength={2}
+                          maxLength={100}
+                          pattern="\S+"
+                          placeholder="Re-enter new username"
+                          value={confirmUsernameDraft}
+                          disabled={usernameMutation.isPending}
+                          onChange={(event) => {
+                            setConfirmUsernameDraft(event.target.value);
+                            setUsernameError(null);
+                          }}
+                        />
+                      </div>
+                    </div>
+                    {usernameError && (
+                      <p className="text-sm text-red-600" role="alert">
+                        {usernameError}
+                      </p>
+                    )}
+                    <Button
+                      type="submit"
+                      variant="outline"
+                      className="h-9"
+                      disabled={
+                        usernameMutation.isPending ||
+                        !usernameDraft.trim() ||
+                        !confirmUsernameDraft.trim() ||
+                        usernameDraft.trim().toLowerCase() !==
+                          confirmUsernameDraft.trim().toLowerCase()
+                      }
+                    >
+                      {usernameMutation.isPending ? 'Updating username…' : 'Update username'}
+                    </Button>
+                  </form>
                 )}
               </div>
               </div>

@@ -6,6 +6,7 @@ import {
   loginSchema,
   createUserSchema,
   changeEmailSchema,
+  changeUsernameSchema,
   updateProfileSchema,
   updateUserSchema,
 } from '../validators/auth.js';
@@ -172,6 +173,22 @@ auth.put('/me/email', authMiddleware, async (c) => {
     c.env.JWT_EXPIRES_IN ?? '7d'
   );
   return ok(c, result, 'Login email updated');
+});
+
+auth.put('/me/username', authMiddleware, async (c) => {
+  if (!c.env.JWT_SECRET) {
+    return fail(c, 'Server configuration error: JWT_SECRET is not set', 500);
+  }
+  const body = changeUsernameSchema.parse(await c.req.json());
+  const db = createDb(c.env.DATABASE_URL);
+  const result = await authService.changeOwnUsername(
+    db,
+    c.get('userId'),
+    body.username,
+    c.env.JWT_SECRET,
+    c.env.JWT_EXPIRES_IN ?? '7d'
+  );
+  return ok(c, result, 'Login username updated');
 });
 
 auth.post('/logout', authMiddleware, (c) => ok(c, null, 'Logged out'));

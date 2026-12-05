@@ -8,6 +8,7 @@ import {
 } from '../src/services/auth.service.js';
 import {
   changeEmailSchema,
+  changeUsernameSchema,
   createUserSchema,
   updateProfileSchema,
   updateUserSchema,
@@ -146,6 +147,31 @@ test('profile schema supports Google-only password setup and rejects incomplete 
     updateProfileSchema.safeParse({
       name: 'Admin User',
       currentPassword: 'current-password',
+    }).success,
+    false,
+  );
+});
+
+test('user and profile username schemas normalize and enforce matching confirmation', () => {
+  const created = createUserSchema.parse({
+    email: 'Staff@Example.com',
+    username: '  Rahul.Cashier ',
+    password: 'secure-password',
+    name: 'Rahul',
+  });
+  assert.equal(created.username, 'rahul.cashier');
+  assert.equal(created.email, 'staff@example.com');
+
+  const changed = changeUsernameSchema.parse({
+    username: ' New.User ',
+    confirmUsername: 'new.user',
+  });
+  assert.equal(changed.username, 'new.user');
+
+  assert.equal(
+    changeUsernameSchema.safeParse({
+      username: 'new.user',
+      confirmUsername: 'other.user',
     }).success,
     false,
   );

@@ -30,6 +30,7 @@ import {
 } from '@/services/users.service';
 
 interface UserForm {
+  username: string;
   email: string;
   name: string;
   role: Role;
@@ -38,6 +39,7 @@ interface UserForm {
 }
 
 const emptyForm: UserForm = {
+  username: '',
   email: '',
   name: '',
   role: 'CASHIER',
@@ -58,6 +60,7 @@ function readUserDraft(userId?: string): UserForm {
     const parsed = JSON.parse(raw) as Partial<UserDraft>;
     return {
       ...emptyForm,
+      username: typeof parsed.username === 'string' ? parsed.username : '',
       name: typeof parsed.name === 'string' ? parsed.name : '',
       email: typeof parsed.email === 'string' ? parsed.email : '',
       role: parsed.role === 'ADMIN' || parsed.role === 'CASHIER' ? parsed.role : 'CASHIER',
@@ -71,6 +74,7 @@ function readUserDraft(userId?: string): UserForm {
 function writeUserDraft(userId: string | undefined, form: UserForm): void {
   try {
     const draft: UserDraft = {
+      username: form.username,
       name: form.name,
       email: form.email,
       role: form.role,
@@ -159,7 +163,9 @@ export function UsersPage() {
 
   const users = usersQuery.data ?? [];
   const filteredUsers = users.filter((user) =>
-    `${user.name} ${user.email}`.toLowerCase().includes(search.trim().toLowerCase()),
+    `${user.name} ${user.username ?? ''} ${user.email}`
+      .toLowerCase()
+      .includes(search.trim().toLowerCase()),
   );
 
   const updateForm = (next: UserForm) => {
@@ -179,6 +185,7 @@ export function UsersPage() {
   const openEditUserDialog = (user: ManagedUser) => {
     setEditingUser(user);
     setForm({
+      username: user.username ?? '',
       name: user.name,
       email: user.email,
       role: user.role,
@@ -195,6 +202,7 @@ export function UsersPage() {
     const data: UserInput = {
       name: form.name.trim(),
       email: form.email.trim(),
+      username: form.username.trim(),
       role: form.role,
       isActive: form.isActive,
       ...(form.password ? { password: form.password } : {}),
@@ -221,8 +229,8 @@ export function UsersPage() {
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-[var(--color-muted-foreground)]" />
             <Input
               className="pl-9"
-              placeholder="Search name or email"
-              aria-label="Search users by name or email"
+              placeholder="Search name, username, or email"
+              aria-label="Search users by name, username, or email"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
@@ -284,7 +292,12 @@ export function UsersPage() {
                               </span>
                             )}
                           </p>
-                          <p className="text-xs text-[var(--color-muted-foreground)]">{user.email}</p>
+                          <p className="text-xs text-[var(--color-muted-foreground)]">
+                            {user.username ? (
+                              <span className="font-mono">@{user.username} · </span>
+                            ) : null}
+                            {user.email}
+                          </p>
                         </td>
                         <td className="p-3">
                           <Badge variant={user.role === 'ADMIN' ? 'accent' : 'default'}>
@@ -344,7 +357,7 @@ export function UsersPage() {
             <DialogDescription>
               {editingUser
                 ? 'Update account details and access. Leave the password blank to keep it unchanged.'
-                : 'Create a shop account with username and password sign-in.'}
+                : 'Create a shop account. Users can sign in using either their username or email.'}
             </DialogDescription>
           </DialogHeader>
           <form className="space-y-4" onSubmit={handleSave}>
@@ -360,20 +373,34 @@ export function UsersPage() {
                 onChange={(event) => updateForm({ ...form, name: event.target.value })}
               />
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="user-email">Username / email</Label>
-              <Input
-                id="user-email"
-                type="text"
-                required
-                minLength={1}
-                maxLength={254}
-                pattern="\S+"
-                autoComplete="username"
-                placeholder="Email or username"
-                value={form.email}
-                onChange={(event) => updateForm({ ...form, email: event.target.value })}
-              />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="user-username">Username</Label>
+                <Input
+                  id="user-username"
+                  type="text"
+                  minLength={2}
+                  maxLength={100}
+                  pattern="\S+"
+                  autoComplete="username"
+                  placeholder="e.g. rahul.cashier"
+                  value={form.username}
+                  onChange={(event) => updateForm({ ...form, username: event.target.value })}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="user-email">Email</Label>
+                <Input
+                  id="user-email"
+                  type="email"
+                  required
+                  maxLength={254}
+                  autoComplete="email"
+                  placeholder="e.g. rahul@devitimes.com"
+                  value={form.email}
+                  onChange={(event) => updateForm({ ...form, email: event.target.value })}
+                />
+              </div>
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="user-password">

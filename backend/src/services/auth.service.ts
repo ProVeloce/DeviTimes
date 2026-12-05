@@ -1,4 +1,4 @@
-import { and, desc, eq, lt, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, lt, ne, or, sql } from 'drizzle-orm';
 import type { Database } from '../db/index.js';
 import { invoices, mfaLoginChallenges, stockHistory, users } from '../db/schema/index.js';
 import { signMfaChallengeToken, signToken, verifyMfaChallengeToken } from '../auth/jwt.js';
@@ -28,10 +28,11 @@ export async function login(
   jwtSecret: string,
   expiresIn: string
 ) {
+  const identifier = username.trim().toLowerCase();
   const [user] = await db
     .select()
     .from(users)
-    .where(sql`lower(${users.email}) = ${username.trim().toLowerCase()}`)
+    .where(or(sql`lower(${users.email}) = ${identifier}`, sql`lower(${users.username}) = ${identifier}`))
     .limit(1);
   if (!user || !user.isActive || !user.password) {
     throw new AppError('Invalid username or password', 401);
@@ -584,6 +585,7 @@ async function createLoginResult(
     user: {
       id: user.id,
       email: user.email,
+      username: user.username ?? null,
       name: user.name,
       role: user.role,
       mfaEnabled: user.mfaEnabled,
@@ -595,6 +597,7 @@ export async function createUser(
   db: Database,
   data: {
     email: string;
+    username?: string;
     password: string;
     name: string;
     role?: 'ADMIN' | 'CASHIER';
@@ -604,18 +607,31 @@ export async function createUser(
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(734129085)`);
     const email = data.email.trim().toLowerCase();
-    const [existing] = await tx
+    const username = data.username?.trim().toLowerCase() || undefined;
+    const [existingEmail] = await tx
       .select({ id: users.id })
       .from(users)
-      .where(sql`lower(${users.email}) = ${email}`)
+      .where(or(sql`lower(${users.email}) = ${email}`, sql`lower(${users.username}) = ${email}`))
       .limit(1);
-    if (existing) throw new AppError('Email already registered', 409);
+    if (existingEmail) throw new AppError('Email already registered', 409);
+
+    if (username) {
+      const [existingUsername] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(
+          or(sql`lower(${users.username}) = ${username}`, sql`lower(${users.email}) = ${username}`)
+        )
+        .limit(1);
+      if (existingUsername) throw new AppError('Username already taken', 409);
+    }
 
     const now = new Date();
     const id = newId();
     await tx.insert(users).values({
       id,
       email,
+      username: username ?? null,
       password: await hashPassword(data.password),
       name: data.name,
       role: data.role ?? 'CASHIER',
@@ -628,6 +644,7 @@ export async function createUser(
       .select({
         id: users.id,
         email: users.email,
+        username: users.username,
         name: users.name,
         role: users.role,
         isActive: users.isActive,
@@ -649,6 +666,7 @@ export async function updateUser(
   actorId: string,
   data: {
     email: string;
+    username?: string;
     password?: string;
     name: string;
     role: 'ADMIN' | 'CASHIER';
@@ -665,12 +683,35 @@ export async function updateUser(
     }
 
     const email = data.email.trim().toLowerCase();
-    const [duplicate] = await tx
+    const username = data.username?.trim().toLowerCase() || undefined;
+    const [duplicateEmail] = await tx
       .select({ id: users.id })
       .from(users)
-      .where(and(sql`lower(${users.email}) = ${email}`, ne(users.id, userId)))
+      .where(
+        and(
+          or(sql`lower(${users.email}) = ${email}`, sql`lower(${users.username}) = ${email}`),
+          ne(users.id, userId)
+        )
+      )
       .limit(1);
-    if (duplicate) throw new AppError('Email already registered', 409);
+    if (duplicateEmail) throw new AppError('Email already registered', 409);
+
+    if (username) {
+      const [duplicateUsername] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(
+          and(
+            or(
+              sql`lower(${users.username}) = ${username}`,
+              sql`lower(${users.email}) = ${username}`
+            ),
+            ne(users.id, userId)
+          )
+        )
+        .limit(1);
+      if (duplicateUsername) throw new AppError('Username already taken', 409);
+    }
 
     if (
       existing.role === 'ADMIN' &&
@@ -690,6 +731,7 @@ export async function updateUser(
       .update(users)
       .set({
         email,
+        ...(data.username !== undefined ? { username: username ?? null } : {}),
         ...(email !== existing.email.trim().toLowerCase()
           ? { googleVerifiedEmail: null }
           : {}),
@@ -705,6 +747,7 @@ export async function updateUser(
       .select({
         id: users.id,
         email: users.email,
+        username: users.username,
         name: users.name,
         role: users.role,
         isActive: users.isActive,
@@ -766,6 +809,7 @@ export async function listUsers(db: Database) {
     .select({
       id: users.id,
       email: users.email,
+      username: users.username,
       name: users.name,
       role: users.role,
       isActive: users.isActive,
@@ -782,6 +826,7 @@ export async function getUserProfile(db: Database, userId: string) {
     .select({
       id: users.id,
       email: users.email,
+      username: users.username,
       name: users.name,
       role: users.role,
       hasPassword: sql<boolean>`${users.password} IS NOT NULL`,
@@ -836,6 +881,7 @@ export async function updateOwnProfile(
       .select({
         id: users.id,
         email: users.email,
+        username: users.username,
         name: users.name,
         role: users.role,
         hasPassword: sql<boolean>`${users.password} IS NOT NULL`,
@@ -885,6 +931,54 @@ export async function changeOwnEmail(
       .set({
         email: targetEmail,
         googleVerifiedEmail: targetEmail,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, userId))
+      .returning();
+    if (!user) throw new AppError('User account is unavailable', 404);
+    return user;
+  });
+
+  const result = await createLoginResult(updatedUser, jwtSecret, expiresIn);
+  return {
+    ...result,
+    user: { ...result.user, hasPassword: Boolean(updatedUser.password) },
+  };
+}
+
+export async function changeOwnUsername(
+  db: Database,
+  userId: string,
+  newUsername: string,
+  jwtSecret: string,
+  expiresIn: string
+) {
+  const targetUsername = newUsername.trim().toLowerCase();
+
+  const updatedUser = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(734129085)`);
+    const [existing] = await tx.select().from(users).where(eq(users.id, userId)).limit(1);
+    if (!existing || !existing.isActive) throw new AppError('User account is unavailable', 404);
+
+    const [duplicate] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(
+          or(
+            sql`lower(${users.username}) = ${targetUsername}`,
+            sql`lower(${users.email}) = ${targetUsername}`
+          ),
+          ne(users.id, userId)
+        )
+      )
+      .limit(1);
+    if (duplicate) throw new AppError('This username is already in use.', 409);
+
+    const [user] = await tx
+      .update(users)
+      .set({
+        username: targetUsername,
         updatedAt: new Date(),
       })
       .where(eq(users.id, userId))

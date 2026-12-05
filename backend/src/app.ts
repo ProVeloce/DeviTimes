@@ -145,7 +145,14 @@ let settingsReady: Promise<void> | null = null;
 export async function warmDb(env: AppEnv['Bindings']) {
   if (!settingsReady) {
     const db = createDb(env.DATABASE_URL);
-    settingsReady = ensureDefaultSettings(db)
+    settingsReady = db
+      .execute(sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "username" text`)
+      .then(() =>
+        db.execute(
+          sql`CREATE UNIQUE INDEX IF NOT EXISTS "users_username_unique" ON "users" ("username")`
+        )
+      )
+      .then(() => ensureDefaultSettings(db))
       .catch((error: unknown) => {
         settingsReady = null;
         throw error;

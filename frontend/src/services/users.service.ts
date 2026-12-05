@@ -10,6 +10,7 @@ export interface ManagedUser extends User {
 
 export interface UserInput {
   email: string;
+  username?: string;
   name: string;
   role: Role;
   isActive: boolean;

@@ -91,3 +91,10 @@ export async function changeMyEmail(data: { email: string; code: string }) {
     body: JSON.stringify(data),
   });
 }
+
+export async function changeMyUsername(data: { username: string; confirmUsername: string }) {
+  return api<{ token: string; user: UserProfile }>('/auth/me/username', {
+    method: 'PUT',
+    body: JSON.stringify(data),
+  });
+}
