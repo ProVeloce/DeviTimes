@@ -479,6 +479,12 @@ export function ProfilePage() {
               </form>
 
               <div className="space-y-4 border-t border-[var(--color-border)] pt-5">
+                <div>
+                  <h2 className="text-sm font-semibold">Login ID</h2>
+                  <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+                    Manage your sign-in email address or username.
+                  </p>
+                </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="profile-login-using">Login using</Label>
                   <select

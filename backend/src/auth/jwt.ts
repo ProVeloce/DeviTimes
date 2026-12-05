@@ -21,7 +21,9 @@ export async function signToken(
 }
 
 export async function verifyToken(token: string, secret: string): Promise<TokenPayload> {
-  const { payload } = await jose.jwtVerify(token, getKey(secret));
+  const { payload } = await jose.jwtVerify(token, getKey(secret), {
+    algorithms: ['HS256'],
+  });
   const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
   if (
     (payload.purpose !== undefined && payload.purpose !== 'access') ||
@@ -58,6 +60,7 @@ export async function verifyMfaChallengeToken(
   secret: string
 ): Promise<{ userId: string; challengeId: string }> {
   const { payload } = await jose.jwtVerify(token, getKey(secret), {
+    algorithms: ['HS256'],
     audience: 'mfa-login',
   });
   if (

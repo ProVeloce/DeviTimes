@@ -1,11 +1,13 @@
 import { timingSafeEqual } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
 import { secureHeaders } from 'hono/secure-headers';
 import type { AppEnv } from './types/env.js';
 import { errorHandler } from './middleware/error.js';
+import { createRateLimiter } from './middleware/rate-limit.js';
 import { createDb } from './db/index.js';
 import { ensureDefaultSettings } from './services/settings.service.js';
 import { fail, ok } from './utils/response.js';
@@ -25,7 +27,17 @@ import backupRoutes from './routes/backup.routes.js';
 const app = new Hono<AppEnv>();
 
 app.use('*', logger());
-app.use('*', secureHeaders());
+app.use(
+  '*',
+  secureHeaders({
+    xFrameOptions: 'DENY',
+    xContentTypeOptions: 'nosniff',
+    referrerPolicy: 'strict-origin-when-cross-origin',
+    strictTransportSecurity: 'max-age=63072000; includeSubDomains; preload',
+    crossOriginResourcePolicy: 'same-origin',
+    xPermittedCrossDomainPolicies: 'none',
+  })
+);
 
 app.use('*', async (c, next) => {
   const origins = (c.env?.CORS_ORIGIN ?? 'http://localhost:5173,app://-').split(',');
@@ -45,13 +57,50 @@ app.use('*', async (c, next) => {
       } catch {
         // Ignore malformed Origin header
       }
-      return origins[0] ?? origin;
+      return '';
     },
     allowHeaders: ['Content-Type', 'Authorization'],
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     credentials: true,
   })(c, next);
 });
+
+app.use(
+  '/api/*',
+  bodyLimit({
+    maxSize: 2 * 1024 * 1024,
+    onError: (c) =>
+      c.json({ success: false, message: 'Request payload is too large', data: null }, 413),
+  })
+);
+
+app.use(
+  '/api/*',
+  createRateLimiter({
+    keyPrefix: 'api-general',
+    windowMs: 60 * 1000,
+    maxRequests: 300,
+    skip: (c) => c.req.path === '/api/health' || c.req.path === '/api/cron/keepalive',
+  })
+);
+
+const authRateLimiter = createRateLimiter({
+  keyPrefix: 'api-auth',
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 15,
+});
+app.use('/api/auth/login', authRateLimiter);
+app.use('/api/auth/google', authRateLimiter);
+app.use('/api/auth/mfa/verify', authRateLimiter);
+
+app.use(
+  '/api/setup/initialize',
+  createRateLimiter({
+    keyPrefix: 'api-setup',
+    windowMs: 15 * 60 * 1000,
+    maxRequests: 5,
+  })
+);
 
 app.use('*', async (c, next) => {
   if (shouldWarmDb(c.req.method, c.req.path)) {

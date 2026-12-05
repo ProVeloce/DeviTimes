@@ -31,15 +31,21 @@ export const errorHandler: ErrorHandler<AppEnv> = (err, c) => {
   }
 
   console.error(err);
-  const causeMessage =
-    err instanceof Error && err.cause instanceof Error && err.cause.message
-      ? `: ${err.cause.message.replace(/postgres(?:ql)?:\/\/[^\s]+/gi, '[redacted]')}`
-      : '';
-  const baseMessage = err instanceof Error ? err.message : 'Internal server error';
+  const causeText =
+    err instanceof Error && err.cause instanceof Error ? err.cause.message : '';
+  const combined = `${err instanceof Error ? err.message : ''} ${causeText}`.toLowerCase();
+  const safeMessage =
+    combined.includes('enotfound') ||
+    combined.includes('enetunreach') ||
+    combined.includes('econnrefused') ||
+    combined.includes('etimedout') ||
+    combined.includes('certificate')
+      ? 'Database connection unavailable'
+      : 'Internal server error';
   return c.json(
     {
       success: false,
-      message: `${baseMessage}${causeMessage}`,
+      message: safeMessage,
       data: null,
     },
     500

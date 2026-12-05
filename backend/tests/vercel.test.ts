@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import coreApp, { shouldWarmDb } from '../src/app.js';
+import { createRateLimiter } from '../src/middleware/rate-limit.js';
 import { generateInvoiceNumber } from '../src/services/invoice-number.service.js';
 
 delete process.env.DATABASE_URL;
@@ -74,4 +75,22 @@ test('generateInvoiceNumber uses DEVI{YYYYMMDDHHMMSSMillisecondMicrosecond} form
   const invoiceNumber = await generateInvoiceNumber();
 
   assert.match(invoiceNumber, /^DEVI\d{20}$/);
+});
+
+test('security headers and rate limiter protect endpoints against abuse', async () => {
+  const healthRes = await coreApp.request('/api/health');
+  assert.equal(healthRes.headers.get('x-frame-options'), 'DENY');
+  assert.equal(healthRes.headers.get('x-content-type-options'), 'nosniff');
+
+  const { Hono } = await import('hono');
+  const limitedApp = new Hono();
+  limitedApp.use('*', createRateLimiter({ keyPrefix: 'test', windowMs: 60_000, maxRequests: 2 }) as never);
+  limitedApp.get('/ping', (c) => c.json({ ok: true }));
+
+  const headers = { 'x-forwarded-for': '203.0.113.10' };
+  assert.equal((await limitedApp.request('/ping', { headers })).status, 200);
+  assert.equal((await limitedApp.request('/ping', { headers })).status, 200);
+  const blocked = await limitedApp.request('/ping', { headers });
+  assert.equal(blocked.status, 429);
+  assert.ok(blocked.headers.get('retry-after'));
 });

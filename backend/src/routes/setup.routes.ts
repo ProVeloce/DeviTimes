@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { sql } from 'drizzle-orm';
@@ -18,6 +19,12 @@ const initializeSchema = z.object({
   adminPassword: z.string().min(6).max(128),
 });
 
+function isValidSetupKey(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 setup.post('/initialize', async (c) => {
   const body = initializeSchema.parse(await c.req.json());
   const expected = c.env.SETUP_KEY;
@@ -26,7 +33,7 @@ setup.post('/initialize', async (c) => {
     return fail(c, 'Setup is not configured on the server', 500);
   }
 
-  if (body.setupKey !== expected) {
+  if (!isValidSetupKey(body.setupKey, expected)) {
     return fail(c, 'Invalid setup key', 403);
   }
 
