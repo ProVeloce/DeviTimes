@@ -28,17 +28,31 @@ export async function createInvoice(db: Database, userId: string, input: CreateI
 
   let customerId = input.customerId ?? null;
 
-  if (!customerId && input.customerName) {
-    const cid = newId();
-    const now = new Date();
-    await db.insert(customers).values({
-      id: cid,
-      name: input.customerName,
-      phone: input.customerPhone,
-      createdAt: now,
-      updatedAt: now,
-    });
-    customerId = cid;
+  if (!customerId && (input.customerName || input.customerPhone)) {
+    const trimmedPhone = input.customerPhone?.trim();
+    const trimmedName = input.customerName?.trim();
+    if (trimmedPhone) {
+      const [existingCustomer] = await db
+        .select({ id: customers.id })
+        .from(customers)
+        .where(eq(customers.phone, trimmedPhone))
+        .limit(1);
+      if (existingCustomer) {
+        customerId = existingCustomer.id;
+      }
+    }
+    if (!customerId) {
+      const cid = newId();
+      const now = new Date();
+      await db.insert(customers).values({
+        id: cid,
+        name: trimmedName || trimmedPhone || 'Walk-in Customer',
+        phone: trimmedPhone || undefined,
+        createdAt: now,
+        updatedAt: now,
+      });
+      customerId = cid;
+    }
   }
 
   const lineItems = input.items.map((item) => {

@@ -1,12 +1,12 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { eq, ilike, or } from 'drizzle-orm';
+import { desc, eq, ilike, or, sql } from 'drizzle-orm';
 import type { AppEnv } from '../types/env.js';
 import { createDb } from '../db/index.js';
-import { customers } from '../db/schema/index.js';
-import { authMiddleware } from '../middleware/auth.js';
+import { customers, invoices } from '../db/schema/index.js';
+import { adminOnly, authMiddleware } from '../middleware/auth.js';
 import { newId } from '../utils/id.js';
-import { ok } from '../utils/response.js';
+import { fail, ok } from '../utils/response.js';
 
 const customerRoutes = new Hono<AppEnv>();
 
@@ -21,18 +21,67 @@ const customerSchema = z.object({
 });
 
 customerRoutes.get('/', async (c) => {
-  const search = c.req.query('search');
+  const search = c.req.query('search')?.trim();
   const db = createDb(c.env.DATABASE_URL);
   const rows = search
     ? await db
         .select()
         .from(customers)
         .where(
-          or(ilike(customers.name, `%${search}%`), ilike(customers.phone, `%${search}%`))
+          or(
+            ilike(customers.name, `%${search}%`),
+            ilike(customers.phone, `%${search}%`),
+            ilike(customers.email, `%${search}%`)
+          )
         )
+        .orderBy(desc(customers.updatedAt))
         .limit(50)
-    : await db.select().from(customers).limit(50);
+    : await db.select().from(customers).orderBy(desc(customers.updatedAt)).limit(200);
   return ok(c, rows);
+});
+
+customerRoutes.get('/directory', adminOnly, async (c) => {
+  const db = createDb(c.env.DATABASE_URL);
+  const allCustomers = await db
+    .select()
+    .from(customers)
+    .orderBy(desc(customers.updatedAt));
+
+  const invoiceStats = await db
+    .select({
+      customerId: invoices.customerId,
+      orderCount: sql<number>`count(*)::int`,
+      totalSpent: sql<number>`coalesce(sum(${invoices.grandTotal}), 0)::float8`,
+      lastPurchaseAt: sql<Date | null>`max(${invoices.createdAt})`,
+    })
+    .from(invoices)
+    .where(eq(invoices.status, 'COMPLETED'))
+    .groupBy(invoices.customerId);
+
+  const statsMap = new Map<
+    string,
+    { orderCount: number; totalSpent: number; lastPurchaseAt: string | null }
+  >();
+  for (const row of invoiceStats) {
+    if (!row.customerId) continue;
+    statsMap.set(row.customerId, {
+      orderCount: Number(row.orderCount) || 0,
+      totalSpent: Math.round((Number(row.totalSpent) || 0) * 100) / 100,
+      lastPurchaseAt: row.lastPurchaseAt ? new Date(row.lastPurchaseAt).toISOString() : null,
+    });
+  }
+
+  const directory = allCustomers.map((customer) => {
+    const stats = statsMap.get(customer.id);
+    return {
+      ...customer,
+      orderCount: stats?.orderCount ?? 0,
+      totalSpent: stats?.totalSpent ?? 0,
+      lastPurchaseAt: stats?.lastPurchaseAt ?? null,
+    };
+  });
+
+  return ok(c, directory);
 });
 
 customerRoutes.post('/', async (c) => {
@@ -42,16 +91,39 @@ customerRoutes.post('/', async (c) => {
   const id = newId();
   await db.insert(customers).values({
     id,
-    name: body.name,
-    phone: body.phone,
-    email: body.email || undefined,
-    address: body.address,
-    gstin: body.gstin,
+    name: body.name.trim(),
+    phone: body.phone?.trim() || undefined,
+    email: body.email?.trim() || undefined,
+    address: body.address?.trim() || undefined,
+    gstin: body.gstin?.trim() || undefined,
     createdAt: now,
     updatedAt: now,
   });
   const [row] = await db.select().from(customers).where(eq(customers.id, id)).limit(1);
   return ok(c, row, 'Customer created', 201);
+});
+
+customerRoutes.put('/:id', adminOnly, async (c) => {
+  const id = c.req.param('id');
+  const body = customerSchema.parse(await c.req.json());
+  const db = createDb(c.env.DATABASE_URL);
+  const [existing] = await db.select().from(customers).where(eq(customers.id, id)).limit(1);
+  if (!existing) {
+    return fail(c, 'Customer not found', 404);
+  }
+  await db
+    .update(customers)
+    .set({
+      name: body.name.trim(),
+      phone: body.phone?.trim() || null,
+      email: body.email?.trim() || null,
+      address: body.address?.trim() || null,
+      gstin: body.gstin?.trim() || null,
+      updatedAt: new Date(),
+    })
+    .where(eq(customers.id, id));
+  const [updated] = await db.select().from(customers).where(eq(customers.id, id)).limit(1);
+  return ok(c, updated, 'Customer updated');
 });
 
 export default customerRoutes;
