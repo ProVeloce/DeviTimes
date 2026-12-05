@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, Pencil, Trash2, Search } from 'lucide-react';
+import { Plus, Pencil, Trash2, Search, QrCode } from 'lucide-react';
 import { formatCurrency } from '@/lib/utils';
 import type { Product } from '@/types';
 import { searchProducts, deleteProduct } from '@/services/products.service';
@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge';
 import { toast } from '@/components/ui/toast';
 import { useAuthStore } from '@/store/auth.store';
 import { ProductFormDialog } from '@/components/products/ProductFormDialog';
+import { AddLabelDialog } from '@/components/products/AddLabelDialog';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { PageHeader } from '@/components/layout/PageHeader';
 
@@ -19,6 +20,7 @@ export function ProductsPage() {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [labelDialogOpen, setLabelDialogOpen] = useState(false);
   const [editProduct, setEditProduct] = useState<Product | null>(null);
   const [productToDelete, setProductToDelete] = useState<Product | null>(null);
   const isAdmin = useAuthStore((s) => s.isAdmin);
@@ -53,12 +55,18 @@ export function ProductsPage() {
         title="Products"
         description="Manage catalogue, variants, and barcodes"
       >
-        {isAdmin() && (
-          <Button variant="accent" onClick={() => { setEditProduct(null); setDialogOpen(true); }}>
-            <Plus className="h-4 w-4" />
-            Add Product
+        <div className="flex items-center gap-2">
+          <Button variant="outline" onClick={() => setLabelDialogOpen(true)}>
+            <QrCode className="h-4 w-4" />
+            Add Label
           </Button>
-        )}
+          {isAdmin() && (
+            <Button variant="accent" onClick={() => { setEditProduct(null); setDialogOpen(true); }}>
+              <Plus className="h-4 w-4" />
+              Add Product
+            </Button>
+          )}
+        </div>
       </PageHeader>
 
       <Card>
@@ -164,12 +172,15 @@ export function ProductsPage() {
         </CardContent>
       </Card>
 
+      <AddLabelDialog open={labelDialogOpen} onOpenChange={setLabelDialogOpen} />
+
       {isAdmin() && (
         <>
           <ProductFormDialog
             open={dialogOpen}
             onOpenChange={setDialogOpen}
             product={editProduct}
+            existingCodes={products.map((p) => p.code)}
             onSuccess={() => {
               qc.invalidateQueries({ queryKey: ['products'] });
               qc.invalidateQueries({ queryKey: ['categories'] });

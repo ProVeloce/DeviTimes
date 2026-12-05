@@ -90,7 +90,12 @@ export async function getProductByBarcode(db: Database, barcode: string) {
   const [variant] = await db
     .select()
     .from(productVariants)
-    .where(and(eq(productVariants.barcode, barcode), eq(productVariants.isActive, true)))
+    .where(
+      and(
+        or(eq(productVariants.barcode, barcode), eq(productVariants.sku, barcode)),
+        eq(productVariants.isActive, true)
+      )
+    )
     .limit(1);
 
   if (variant) {
@@ -106,15 +111,21 @@ export async function getProductByBarcode(db: Database, barcode: string) {
     .select()
     .from(products)
     .where(
-      and(eq(products.barcode, barcode), eq(products.isActive, true), eq(products.hasVariants, false))
+      and(
+        or(eq(products.barcode, barcode), eq(products.code, barcode)),
+        eq(products.isActive, true)
+      )
     )
     .limit(1);
 
   if (!product) return null;
+  const variants = product.hasVariants
+    ? await db.select().from(productVariants).where(eq(productVariants.productId, product.id))
+    : [];
   const [category] = product.categoryId
     ? await db.select().from(categories).where(eq(categories.id, product.categoryId)).limit(1)
     : [null];
-  return { type: 'product' as const, product: { ...product, category }, variant: null };
+  return { type: 'product' as const, product: { ...product, category, variants }, variant: null };
 }
 
 export async function getProductById(db: Database, id: string) {
@@ -135,7 +146,7 @@ export async function createProduct(
   data: {
     id?: string;
     serialNo?: string | null;
-    code: string;
+    code?: string;
     name: string;
     description?: string;
     categoryId?: string | null;
@@ -163,11 +174,13 @@ export async function createProduct(
   if (existing) return getProductById(db, id);
   const now = new Date();
   const hasVariants = data.hasVariants ?? false;
+  const productCode =
+    data.code?.trim() || `DT-${newId().replace(/-/g, '').slice(0, 7).toUpperCase()}`;
 
   await db.insert(products).values({
     id,
     serialNo: data.serialNo?.trim() || null,
-    code: data.code,
+    code: productCode,
     name: data.name,
     description: data.description,
     categoryId: data.categoryId ?? null,

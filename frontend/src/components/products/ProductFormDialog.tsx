@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { RefreshCw } from 'lucide-react';
 import { createProduct, updateProduct } from '@/services/products.service';
 import { createCategory, listCategories } from '@/services/categories.service';
+import { generateUniqueProductCode } from '@/lib/label-code';
 import type { Product } from '@/types';
 import { useAuthStore } from '@/store/auth.store';
 import { Button } from '@/components/ui/button';
@@ -21,6 +23,7 @@ interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   product: Product | null;
+  existingCodes?: string[];
   onSuccess: () => void;
 }
 
@@ -82,7 +85,7 @@ function clearProductDraft(userId?: string): void {
   }
 }
 
-export function ProductFormDialog({ open, onOpenChange, product, onSuccess }: Props) {
+export function ProductFormDialog({ open, onOpenChange, product, existingCodes, onSuccess }: Props) {
   const qc = useQueryClient();
   const userId = useAuthStore((s) => s.user?.id);
   const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
@@ -154,7 +157,9 @@ export function ProductFormDialog({ open, onOpenChange, product, onSuccess }: Pr
       setNewCategoryName('');
     } else {
       const draft = readProductDraft(userId);
-      setForm(draft?.form ?? emptyProductForm);
+      const baseForm = draft?.form ?? emptyProductForm;
+      const autoCode = baseForm.code.trim() || generateUniqueProductCode(existingCodes);
+      setForm({ ...baseForm, code: autoCode });
       setNewCategoryName(draft?.newCategoryName ?? '');
     }
     setConfirmSaveOpen(false);
@@ -162,7 +167,7 @@ export function ProductFormDialog({ open, onOpenChange, product, onSuccess }: Pr
 
   const buildPayload = () => ({
     serialNo: form.serialNo.trim() || null,
-    code: form.code.trim(),
+    code: form.code.trim() || generateUniqueProductCode(existingCodes),
     name: form.name.trim(),
     description: form.description.trim() || undefined,
     categoryId: form.categoryId || null,
@@ -230,12 +235,26 @@ export function ProductFormDialog({ open, onOpenChange, product, onSuccess }: Pr
           </div>
           <div className="space-y-1">
             <Label htmlFor="code">Product Code</Label>
-            <Input
-              id="code"
-              value={form.code}
-              onChange={(e) => updateForm({ ...form, code: e.target.value })}
-              required
-            />
+            <div className="flex gap-1.5">
+              <Input
+                id="code"
+                value={form.code}
+                onChange={(e) => updateForm({ ...form, code: e.target.value })}
+                className="font-mono"
+                required
+              />
+              {!product && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  title="Generate new unique code"
+                  onClick={() => updateForm({ ...form, code: generateUniqueProductCode(existingCodes) })}
+                >
+                  <RefreshCw className="h-4 w-4" />
+                </Button>
+              )}
+            </div>
           </div>
           <div className="space-y-1 sm:col-span-2">
             <Label htmlFor="name">Name</Label>

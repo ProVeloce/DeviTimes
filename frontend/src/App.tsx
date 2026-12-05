@@ -23,6 +23,7 @@ import {
   subscribeQueryCachePersistence,
 } from '@/lib/query-cache';
 import { preloadPrintAssets } from '@/lib/invoice-print';
+import { PrinterProvider } from '@/contexts/PrinterContext';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -216,10 +217,12 @@ export default function App() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <HashRouter>
-        <AppRoutes />
-        <Toaster />
-      </HashRouter>
+      <PrinterProvider>
+        <HashRouter>
+          <AppRoutes />
+          <Toaster />
+        </HashRouter>
+      </PrinterProvider>
     </QueryClientProvider>
   );
 }

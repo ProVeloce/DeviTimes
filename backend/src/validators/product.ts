@@ -10,7 +10,7 @@ const optionalId = z.preprocess(
 export const productSchema = z.object({
   id: z.string().uuid().optional(),
   serialNo: z.string().trim().max(50).optional().nullable(),
-  code: z.string().min(1).max(50),
+  code: z.string().trim().max(50).optional(),
   name: z.string().min(1).max(200),
   description: z.string().optional(),
   categoryId: optionalId,

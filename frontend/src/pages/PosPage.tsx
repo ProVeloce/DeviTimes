@@ -22,6 +22,7 @@ import { searchCustomers } from '@/services/customers.service';
 import { formatCurrency } from '@/lib/utils';
 import { usePosStore } from '@/store/pos.store';
 import { searchProducts, getByBarcode } from '@/services/products.service';
+import { parseScannedProductCode } from '@/lib/label-code';
 import {
   buildCreateInvoicePayload,
   buildPayments,
@@ -38,13 +39,14 @@ import { Badge } from '@/components/ui/badge';
 import { toast } from '@/components/ui/toast';
 import {
   buildInvoiceHtml,
-  buildPrinterTestHtml,
   buildThermalReceiptHtml,
   openPrintWindow,
   printHtml,
 } from '@/lib/invoice-print';
 import { ApiError } from '@/lib/api';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { ConnectPrinter } from '@/components/printer/ConnectPrinter';
+import { usePrinter } from '@/contexts/PrinterContext';
 
 function addProductToCart(product: Product, variant?: ProductVariant | null) {
   const { addLine } = usePosStore.getState();
@@ -86,9 +88,9 @@ export function PosPage() {
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('CASH');
   const [mixedCash, setMixedCash] = useState('');
   const [mixedUpi, setMixedUpi] = useState('');
-  const [printerSetupPending, setPrinterSetupPending] = useState(false);
   const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false);
   const [debouncedLookup, setDebouncedLookup] = useState('');
+  const { isConnected: isHardwarePrinterConnected, printReceipt } = usePrinter();
 
   const lines = usePosStore((s) => s.lines);
   const billDiscount = usePosStore((s) => s.billDiscount);
@@ -148,66 +150,24 @@ export function PosPage() {
     queryFn: () => api<ShopSettings>('/settings'),
   });
 
-  const handlePrinterSetup = useCallback(async () => {
-    if (!settings) {
-      toast('Printer setup unavailable', 'Shop settings are not loaded yet.', 'error');
-      return;
-    }
-
-    const receiptHtml = buildPrinterTestHtml(settings);
-    if (window.electronAPI?.printThermal) {
-      setPrinterSetupPending(true);
-      try {
-        await window.electronAPI.printThermal(receiptHtml);
-        toast(
-          'Printer dialog closed',
-          'Printer selection is managed by Windows and is not saved separately in the app.'
-        );
-      } catch (error) {
-        toast(
-          'Could not open printer dialog',
-          error instanceof Error ? error.message : 'Check the printer connection and try again.',
-          'error'
-        );
-      } finally {
-        setPrinterSetupPending(false);
-      }
-      return;
-    }
-
-    const printWindow = openPrintWindow();
-    if (!printWindow) {
-      toast(
-        'Print window blocked',
-        'Allow pop-ups for this site, then try connecting the printer again.',
-        'error'
-      );
-      return;
-    }
-    if (!printHtml(receiptHtml, printWindow)) {
-      printWindow.close();
-      toast('Could not open printer dialog', 'Close other print windows and try again.', 'error');
-      return;
-    }
-    toast(
-      'Printer dialog opened',
-      'Select an installed printer and print the no-sale test receipt.'
-    );
-  }, [settings]);
-
-  const handleBarcode = useCallback(async (code: string) => {
-    if (!code.trim()) return;
+  const handleBarcode = useCallback(async (rawInput: string) => {
+    if (!rawInput.trim()) return;
+    const scanned = parseScannedProductCode(rawInput);
     try {
-      const result = await getByBarcode(code.trim());
-      if (result.type === 'variant' && result.variant) {
-        addProductToCart(result.product, result.variant);
+      const result = await getByBarcode(scanned.code);
+      const matchedVariant =
+        scanned.variantId && result.product.variants?.length
+          ? result.product.variants.find((v) => v.id === scanned.variantId) ?? result.variant
+          : result.variant;
+      if (matchedVariant) {
+        addProductToCart(result.product, matchedVariant);
       } else {
         addProductToCart(result.product);
       }
       setBarcode('');
       toast('Added', result.product.name);
     } catch {
-      toast('Not found', `No product for barcode ${code}`, 'error');
+      toast('Not found', `No product for code ${scanned.code}`, 'error');
     }
   }, []);
 
@@ -289,7 +249,8 @@ export function PosPage() {
         : `${instantInvoice.invoiceNumber} saved on this device`
     );
 
-    const printWindow = andPrint ? openPrintWindow() : null;
+    const useDirectHardwarePrint = andPrint && !fullInvoice && isHardwarePrinterConnected;
+    const printWindow = andPrint && !useDirectHardwarePrint ? openPrintWindow() : null;
     if (andPrint && settings) {
       const savedInvoice = {
         ...instantInvoice,
@@ -298,7 +259,31 @@ export function PosPage() {
         discount: Number(instantInvoice.discount),
         grandTotal: Number(instantInvoice.grandTotal),
       };
-      if (printWindow) {
+      if (useDirectHardwarePrint) {
+        void printReceipt({
+          storeName: settings.shopName,
+          storeAddress: settings.address,
+          storePhone: settings.phone,
+          gstin: settings.gstin,
+          invoiceNumber: savedInvoice.invoiceNumber,
+          date: new Date(savedInvoice.createdAt).toLocaleString(),
+          items: (savedInvoice.items ?? []).map((it) => ({
+            name: it.itemName,
+            quantity: it.quantity,
+            unitPrice: Number(it.unitPrice),
+            total: Number(it.lineTotal),
+          })),
+          subtotal: savedInvoice.subtotal,
+          discount: savedInvoice.discount,
+          tax: savedInvoice.gstAmount,
+          total: savedInvoice.grandTotal,
+          paymentMode,
+          qrCode: savedInvoice.invoiceNumber,
+          footerNote: settings.invoiceFooter,
+        }).catch((err) => {
+          toast('Hardware print failed', err instanceof Error ? err.message : 'Check printer connection', 'error');
+        });
+      } else if (printWindow) {
         printHtml(
           fullInvoice
             ? buildInvoiceHtml(savedInvoice, settings)
@@ -385,7 +370,7 @@ export function PosPage() {
               <Barcode className="absolute left-2.5 top-2.5 h-4 w-4 text-[var(--color-muted-foreground)]" />
               <Input
                 ref={barcodeRef}
-                placeholder="Scan barcode (F4)"
+                placeholder="Scan barcode or QR (F4)"
                 className="pl-9 font-mono text-sm"
                 value={barcode}
                 onChange={(e) => setBarcode(e.target.value)}
@@ -748,21 +733,9 @@ export function PosPage() {
             )}
 
             <div className="space-y-1.5">
-              <Button
-                className="w-full"
-                variant="outline"
-                disabled={!settings || printerSetupPending}
-                onClick={() => void handlePrinterSetup()}
-              >
-                {printerSetupPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Printer className="h-4 w-4" />
-                )}
-                {printerSetupPending ? 'Opening printer dialog…' : 'Connect a printer'}
-              </Button>
+              <ConnectPrinter className="w-full" buttonLabel="Connect Printer" />
               <p className="text-center text-[11px] leading-relaxed text-[var(--color-muted-foreground)]">
-                Choose an installed printer and print a no-sale test receipt.
+                Pair a Bluetooth or USB thermal printer for direct ESC/POS printing.
               </p>
             </div>
 

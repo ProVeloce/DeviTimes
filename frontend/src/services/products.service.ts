@@ -233,23 +233,32 @@ export async function searchProducts(search?: string, categoryId?: string) {
 }
 
 export async function getByBarcode(code: string) {
-  try {
-    return await api<{
+  const normalized = code.trim();
+  const cachedProducts = await searchProducts();
+  const cachedProduct = cachedProducts.data.find(
+    (item) =>
+      item.barcode === normalized ||
+      item.code === normalized ||
+      item.id === normalized ||
+      item.variants?.some((variant) => variant.barcode === normalized || variant.sku === normalized)
+  );
+  if (cachedProduct) {
+    const variant =
+      cachedProduct.variants?.find(
+        (item) => item.barcode === normalized || item.sku === normalized
+      ) ?? null;
+    return {
+      type: variant ? ('variant' as const) : ('product' as const),
+      product: cachedProduct,
+      variant,
+    };
+  }
+
+  return await api<{
     type: 'product' | 'variant';
     product: Product;
     variant: ProductVariant | null;
-    }>(`/products/barcode/${encodeURIComponent(code)}`);
-  } catch (error) {
-    if (navigator.onLine && !(error instanceof TypeError)) throw error;
-    const products = await searchProducts();
-    const product = products.data.find((item) =>
-      item.barcode === code ||
-      item.variants?.some((variant) => variant.barcode === code || variant.sku === code)
-    );
-    if (!product) throw error;
-    const variant = product.variants?.find((item) => item.barcode === code || item.sku === code) ?? null;
-    return { type: variant ? 'variant' as const : 'product' as const, product, variant };
-  }
+  }>(`/products/barcode/${encodeURIComponent(normalized)}`);
 }
 
 export async function createProduct(data: ProductWriteData & { code: string; name: string }) {
