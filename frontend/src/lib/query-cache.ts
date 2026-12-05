@@ -2,6 +2,7 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { getMe } from '@/services/auth.service';
 import { listCategories } from '@/services/categories.service';
+import { listCustomerDirectory, searchCustomers } from '@/services/customers.service';
 import { listStockHistory } from '@/services/inventory.service';
 import { listInvoices } from '@/services/invoices.service';
 import { searchProducts } from '@/services/products.service';
@@ -145,10 +146,20 @@ export function preloadAllAppData(
       queryFn: getMe,
       staleTime: 30_000,
     }),
+    queryClient.prefetchQuery({
+      queryKey: ['customers', ''],
+      queryFn: () => searchCustomers(),
+      staleTime: 30_000,
+    }),
   ];
 
   if (role === 'ADMIN') {
     tasks.push(
+      queryClient.prefetchQuery({
+        queryKey: ['customer-directory'],
+        queryFn: listCustomerDirectory,
+        staleTime: 30_000,
+      }),
       queryClient.prefetchQuery({
         queryKey: ['stock-history'],
         queryFn: () => listStockHistory({ limit: 50 }),

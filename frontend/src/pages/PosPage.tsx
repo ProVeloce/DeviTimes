@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Barcode,
   FileText,
@@ -11,9 +11,14 @@ import {
   RotateCcw,
   Plus,
   Minus,
+  Phone,
+  UserRound,
+  X,
+  Check,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { listCategories } from '@/services/categories.service';
+import { searchCustomers } from '@/services/customers.service';
 import { formatCurrency } from '@/lib/utils';
 import { usePosStore } from '@/store/pos.store';
 import { searchProducts, getByBarcode } from '@/services/products.service';
@@ -24,7 +29,7 @@ import {
   type PaymentMode,
 } from '@/lib/invoice-payload';
 import { createInvoice, formatApiValidationError } from '@/services/invoices.service';
-import type { Product, ProductVariant, ShopSettings } from '@/types';
+import type { Customer, Product, ProductVariant, ShopSettings } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -68,8 +73,10 @@ function addProductToCart(product: Product, variant?: ProductVariant | null) {
 }
 
 export function PosPage() {
+  const queryClient = useQueryClient();
   const searchRef = useRef<HTMLInputElement>(null);
   const barcodeRef = useRef<HTMLInputElement>(null);
+  const customerBoxRef = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState('');
   const [barcode, setBarcode] = useState('');
   const [categoryId, setCategoryId] = useState<string>('');
@@ -78,9 +85,12 @@ export function PosPage() {
   const [mixedUpi, setMixedUpi] = useState('');
   const [saving, setSaving] = useState(false);
   const [printerSetupPending, setPrinterSetupPending] = useState(false);
+  const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false);
+  const [debouncedLookup, setDebouncedLookup] = useState('');
 
   const lines = usePosStore((s) => s.lines);
   const billDiscount = usePosStore((s) => s.billDiscount);
+  const customerId = usePosStore((s) => s.customerId);
   const customerName = usePosStore((s) => s.customerName);
   const customerPhone = usePosStore((s) => s.customerPhone);
   const updateLine = usePosStore((s) => s.updateLine);
@@ -89,6 +99,34 @@ export function PosPage() {
   const setBillDiscount = usePosStore((s) => s.setBillDiscount);
   const setCustomer = usePosStore((s) => s.setCustomer);
   const getTotals = usePosStore((s) => s.getTotals);
+
+  const rawLookup = (customerPhone || customerName).trim();
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedLookup(rawLookup), 200);
+    return () => window.clearTimeout(timer);
+  }, [rawLookup]);
+
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (customerBoxRef.current && !customerBoxRef.current.contains(event.target as Node)) {
+        setCustomerDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  const { data: matchingCustomers = [], isFetching: searchingCustomers } = useQuery({
+    queryKey: ['customer-lookup', debouncedLookup],
+    queryFn: () => searchCustomers(debouncedLookup),
+    enabled: debouncedLookup.length >= 2 && !customerId,
+    staleTime: 10_000,
+  });
+
+  const handleSelectCustomer = (customer: Customer) => {
+    setCustomer(customer.name, customer.phone ?? '', customer.id);
+    setCustomerDropdownOpen(false);
+  };
 
   const totals = getTotals();
 
@@ -185,6 +223,7 @@ export function PosPage() {
     }
 
     const payload = buildCreateInvoicePayload(lines, {
+      customerId,
       customerName,
       customerPhone,
       billDiscount,
@@ -233,6 +272,8 @@ export function PosPage() {
       clearBill();
       setMixedCash('');
       setMixedUpi('');
+      void queryClient.invalidateQueries({ queryKey: ['customers'] });
+      void queryClient.invalidateQueries({ queryKey: ['customer-directory'] });
       barcodeRef.current?.focus();
     } catch (err) {
       printWindow?.close();
@@ -246,7 +287,7 @@ export function PosPage() {
     } finally {
       setSaving(false);
     }
-  }, [lines, billDiscount, customerName, customerPhone, paymentMode, mixedCash, mixedUpi, totals.grandTotal, settings, clearBill]);
+  }, [lines, billDiscount, customerId, customerName, customerPhone, paymentMode, mixedCash, mixedUpi, totals.grandTotal, settings, clearBill, queryClient]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -373,19 +414,96 @@ export function PosPage() {
 
         {/* CENTER — Bill table */}
         <Card className="flex flex-col overflow-hidden">
-          <CardHeader className="flex flex-row items-center gap-2 p-3 pb-2">
-            <Input
-              placeholder="Customer name"
-              className="h-9 min-w-0 flex-1"
-              value={customerName}
-              onChange={(e) => setCustomer(e.target.value, customerPhone)}
-            />
-            <Input
-              placeholder="Phone"
-              className="h-9 w-28 shrink-0 sm:w-32"
-              value={customerPhone}
-              onChange={(e) => setCustomer(customerName, e.target.value)}
-            />
+          <CardHeader className="space-y-2 p-3 pb-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted-foreground)]">
+                Customer Details
+              </span>
+              {customerId && (
+                <Badge variant="accent" className="gap-1 text-[11px]">
+                  <Check className="h-3 w-3" />
+                  Saved customer linked
+                  <button
+                    type="button"
+                    aria-label="Clear selected customer"
+                    className="ml-1 rounded-full p-0.5 hover:bg-black/10"
+                    onClick={() => setCustomer('', '', null)}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </Badge>
+              )}
+            </div>
+            <div ref={customerBoxRef} className="relative flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="relative sm:w-44 sm:shrink-0">
+                <Phone className="absolute left-2.5 top-2.5 h-4 w-4 text-[var(--color-muted-foreground)]" />
+                <Input
+                  placeholder="Mobile number"
+                  className="h-9 pl-8 font-mono text-sm"
+                  value={customerPhone}
+                  onFocus={() => setCustomerDropdownOpen(true)}
+                  onChange={(e) => {
+                    setCustomer(customerName, e.target.value, null);
+                    setCustomerDropdownOpen(true);
+                  }}
+                />
+              </div>
+              <div className="relative min-w-0 flex-1">
+                <UserRound className="absolute left-2.5 top-2.5 h-4 w-4 text-[var(--color-muted-foreground)]" />
+                <Input
+                  placeholder="Customer name"
+                  className="h-9 pl-8"
+                  value={customerName}
+                  onFocus={() => setCustomerDropdownOpen(true)}
+                  onChange={(e) => {
+                    setCustomer(e.target.value, customerPhone, null);
+                    setCustomerDropdownOpen(true);
+                  }}
+                />
+              </div>
+
+              {customerDropdownOpen && !customerId && rawLookup.length >= 2 && (
+                <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] shadow-[var(--shadow-lg)]">
+                  {searchingCustomers ? (
+                    <div className="flex items-center gap-2 px-3 py-2.5 text-xs text-[var(--color-muted-foreground)]">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Searching customers…
+                    </div>
+                  ) : matchingCustomers.length > 0 ? (
+                    <div className="divide-y divide-[var(--color-border)]">
+                      {matchingCustomers.map((customer) => (
+                        <button
+                          key={customer.id}
+                          type="button"
+                          onClick={() => handleSelectCustomer(customer)}
+                          className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-[var(--color-muted)]"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-[var(--color-foreground)]">
+                              {customer.name}
+                            </p>
+                            {customer.email && (
+                              <p className="truncate text-[11px] text-[var(--color-muted-foreground)]">
+                                {customer.email}
+                              </p>
+                            )}
+                          </div>
+                          {customer.phone && (
+                            <span className="shrink-0 font-mono text-[11px] text-[var(--color-muted-foreground)]">
+                              {customer.phone}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="px-3 py-2.5 text-xs text-[var(--color-muted-foreground)]">
+                      No matching customer found. Entering name &amp; mobile will save this customer automatically when billing.
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </CardHeader>
           <CardContent className="flex min-h-0 flex-1 flex-col p-0">
             <div className="min-w-0 flex-1 overflow-auto">

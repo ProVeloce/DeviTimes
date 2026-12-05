@@ -13,6 +13,7 @@ function calcLine(line: Omit<CartLine, 'gstAmount' | 'lineTotal'>): Pick<CartLin
 interface PosState {
   lines: CartLine[];
   billDiscount: number;
+  customerId: string | null;
   customerName: string;
   customerPhone: string;
   addLine: (line: Omit<CartLine, 'id' | 'gstAmount' | 'lineTotal'>) => void;
@@ -20,13 +21,14 @@ interface PosState {
   removeLine: (id: string) => void;
   clearBill: () => void;
   setBillDiscount: (n: number) => void;
-  setCustomer: (name: string, phone: string) => void;
+  setCustomer: (name: string, phone: string, customerId?: string | null) => void;
   getTotals: () => { subtotal: number; gst: number; discount: number; grandTotal: number };
 }
 
 export const usePosStore = create<PosState>()(persist((set, get) => ({
   lines: [],
   billDiscount: 0,
+  customerId: null,
   customerName: '',
   customerPhone: '',
 
@@ -63,11 +65,12 @@ export const usePosStore = create<PosState>()(persist((set, get) => ({
   removeLine: (id) => set((s) => ({ lines: s.lines.filter((l) => l.id !== id) })),
 
   clearBill: () =>
-    set({ lines: [], billDiscount: 0, customerName: '', customerPhone: '' }),
+    set({ lines: [], billDiscount: 0, customerId: null, customerName: '', customerPhone: '' }),
 
   setBillDiscount: (n) => set({ billDiscount: n }),
 
-  setCustomer: (customerName, customerPhone) => set({ customerName, customerPhone }),
+  setCustomer: (customerName, customerPhone, customerId = null) =>
+    set({ customerName, customerPhone, customerId }),
 
   getTotals: () => {
     const { lines, billDiscount } = get();
@@ -87,6 +90,7 @@ export const usePosStore = create<PosState>()(persist((set, get) => ({
   partialize: (state) => ({
     lines: state.lines,
     billDiscount: state.billDiscount,
+    customerId: state.customerId,
     customerName: state.customerName,
     customerPhone: state.customerPhone,
   }),

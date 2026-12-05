@@ -10,6 +10,7 @@ export interface InvoicePaymentInput {
 
 export interface CreateInvoicePayload {
   clientRequestId?: string;
+  customerId?: string;
   customerName?: string;
   customerPhone?: string;
   items: Array<{
@@ -118,6 +119,7 @@ export function validateCartForInvoice(
 export function buildCreateInvoicePayload(
   lines: CartLine[],
   options: {
+    customerId?: string | null;
     customerName: string;
     customerPhone: string;
     billDiscount: number;
@@ -141,6 +143,10 @@ export function buildCreateInvoicePayload(
     payments,
   };
 
+  const customerId = cleanId(options.customerId);
+  if (customerId && !customerId.startsWith('offline-')) {
+    payload.customerId = customerId;
+  }
   const name = options.customerName.trim();
   const phone = options.customerPhone.trim();
   if (name) payload.customerName = name;

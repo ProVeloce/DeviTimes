@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  ContactRound,
   FileText,
   LayoutDashboard,
   Package,
@@ -31,6 +32,7 @@ export const navigationItems: readonly NavigationItem[] = [
   { to: '/products', icon: Package, label: 'Products', roles: allRoles, primary: true },
   { to: '/inventory', icon: Warehouse, label: 'Inventory', roles: adminsOnly },
   { to: '/invoices', icon: FileText, label: 'Invoices', roles: allRoles, primary: true },
+  { to: '/customers', icon: ContactRound, label: 'Customers', roles: adminsOnly },
   { to: '/profile', icon: UserRound, label: 'Profile', roles: allRoles },
   { to: '/reports', icon: BarChart3, label: 'Reports', roles: adminsOnly },
   { to: '/users', icon: UsersRound, label: 'Manage Users', roles: adminsOnly },

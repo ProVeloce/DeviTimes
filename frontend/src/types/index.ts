@@ -125,3 +125,20 @@ export interface DashboardStats {
   salesChart: { date: string; sales: number }[];
   inventorySummary: { totalProducts: number; totalVariants: number; totalUnits: number };
 }
+
+export interface Customer {
+  id: string;
+  name: string;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  gstin?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CustomerDirectoryEntry extends Customer {
+  orderCount: number;
+  totalSpent: number;
+  lastPurchaseAt: string | null;
+}
